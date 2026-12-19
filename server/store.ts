@@ -58,6 +58,8 @@ export type Shop = {
   phone?: import("./phone-reception.ts").PhoneSettings;
 };
 export type User = {
+  /** A parent-issued session is restricted to this one shop. Never persisted as a user account. */
+  proxyShopId?: string;
   email: string;
   name: string;
   shopId?: string;
@@ -316,7 +318,7 @@ export class Store {
     else if (commit.status === "pending") commit.actions.push(detached);
   }
   async cleanup() {
-    for (const kind of ["session", "oauth", "ticket", "emailLogin", "emailLoginLimit", "visual", "visualGenerationProgress", "imageGenerationData", "settingsAiProposal", "inquiryQuota"]) {
+    for (const kind of ["session", "oauth", "ticket", "parentLogin", "emailLogin", "emailLoginLimit", "visual", "visualGenerationProgress", "imageGenerationData", "settingsAiProposal", "inquiryQuota"]) {
       const entries = this.memory
         ? [...this.values.values()].filter((e) => e.kind === kind)
         : (

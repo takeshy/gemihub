@@ -35,6 +35,7 @@ import { conversations, createConversation, readConversation, searchConversation
 import { answeredFinalDetails, finalDetailsQuestion, initialInterviewFacts, requestIntentSchema, requestIntentInstruction } from "./request-intent.ts";
 import { customerProfileSchema, memberProfile } from "./customer-profile.ts";
 import { emailLogin, type LoginMailer } from "./email-login.ts";
+import { parentLogin, proxyPathAllowed } from "./parent-login.ts";
 import { issueCoupons, hasActiveCoupons, campaignEnabled, couponWallet, applyCoupon, syncCouponUse, validateCouponRule, grantManualCoupons } from "./coupons.ts";
 import { proposeCoupon } from "./coupon-ai.ts";
 import { couponRuleSchema, type CouponCampaign, type CouponGrant } from "../shared/coupons.ts";
@@ -299,6 +300,7 @@ export function createApp(
   phoneConnector?: PhoneConnector,
 ) {
   const logs = new ShopLogs(store);
+  const parentOwnerLogin = parentLogin(store);
   paymentGateway = loggedPaymentGateway(paymentGateway, logs);
   const reportError = (error: unknown) => { logs.error(error); console.error(error); };
   const integration = integrationAlerts({ store, appOrigin: () => origin(), log: (event, data) => console.error(JSON.stringify({ event, ...data })) });
@@ -415,6 +417,7 @@ export function createApp(
   const provisionShop = async (shop: Shop, config: ShopConfig, token: string) =>
     provision(shop, config, token, await judgeParent(shop, token));
   const operator = async (user: User | undefined, shop: Shop) => {
+    if (user?.proxyShopId && user.proxyShopId !== shop.id) return false;
     if (!user || user.authMethod === "email" || isArchivedShop(shop)) return false;
     if (user.email === shop.owner) return true;
     const account = await store.get<StaffAccount>("staffAccount", staffAccountKey(shop.id, user.email));
@@ -427,6 +430,7 @@ export function createApp(
       fail(403, tr("運営メンバーのみ利用できます"));
   };
   const assertOwner = (user: User | undefined, shop: Shop) => {
+    if (user?.proxyShopId && user.proxyShopId !== shop.id) fail(403, tr("店主のみ利用できます"));
     if (isArchivedShop(shop) || user?.authMethod === "email" || user?.email !== shop.owner) fail(403, tr("店主のみ利用できます"));
   };
   const inquiries = (shop: Shop, history = true) => readInquiries(store, shop, history);
@@ -1363,6 +1367,7 @@ export function createApp(
       }
       const s = await session(store, req);
       const user = s?.user && isJudgeEmail(s.user.email) && !judgeActive() ? undefined : s?.user;
+      if (!proxyPathAllowed(user, path)) fail(403, tr("店主のみ利用できます"));
       const savedJudgeOwner = async () => {
         const id = cookie(req, "gemihub_judge_owner");
         if (!id || !judgeActive()) return;
@@ -1425,6 +1430,14 @@ export function createApp(
             for (const [k, v] of rate) if (v.until < Date.now()) rate.delete(k);
         }
       }
+      if (path === "/api/parent-login/num05" && method === "POST" && !publicHost) {
+        return json(res, await parentOwnerLogin.issue(String(req.headers.authorization || ""), await body(req, 2000), origin()));
+      }
+      if (path === "/auth/parent-login" && method === "GET" && !publicHost) {
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("Referrer-Policy", "no-referrer");
+        return redirect(res, await parentOwnerLogin.redeem(url.searchParams.get("ticket") || "", res));
+      }
       if (path === "/health" && (method === "GET" || method === "HEAD")) {
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
         res.end(method === "HEAD" ? undefined : JSON.stringify({ ok: true }));
@@ -1444,7 +1457,7 @@ export function createApp(
                 ...(user.role === "owner" && user.legacyNotes ? { legacyNotes: true } : {}),
                 ...(user.role === "owner" && user.accessPending ? { accessPending: true } : {}),
                 ...(user.judge ? { judge: true } : {}),
-                ...(user.role === "owner" && isAdmin(user.email) ? { admin: true } : {}),
+                ...(user.role === "owner" && !user.proxyShopId && isAdmin(user.email) ? { admin: true } : {}),
               }
             : null,
           demo: demoEnabled(),

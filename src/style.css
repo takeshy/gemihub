@@ -2842,6 +2842,8 @@ body.visual-chat-open { --visual-chat-width: 380px; padding-right: var(--visual-
 
 .phone-booking, .phone-customer { margin: 0 0 16px; }
 .phone-booking form, .phone-customer form { margin-top: 12px; }
+.phone-booking fieldset, .phone-customer fieldset { min-width: 0; max-width: 100%; }
+.phone-booking select, .phone-customer select { min-width: 0; max-width: 100%; }
 
 .management-dashboard { display: grid; gap: 22px; min-width: 0; }
 .payment-operations { display: grid; gap: 22px; min-width: 0; }
