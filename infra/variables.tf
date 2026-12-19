@@ -72,6 +72,12 @@ variable "vertex_design_model" {
   default     = ""
 }
 
+variable "openai_design_model" {
+  description = "Optional model for theme and page HTML/CSS generation. Defaults to openai_model."
+  type        = string
+  default     = ""
+}
+
 variable "openai_review_model" {
   description = "Optional first-theme review model; empty uses openai_model in a separate context."
   type        = string
@@ -279,6 +285,12 @@ variable "live_location" {
 
 variable "openai_model" {
   description = "OpenAI model for text, image input and tool calls. Empty leaves OpenAI unavailable in the administration screen."
+  type        = string
+  default     = ""
+}
+
+variable "openai_live_model" {
+  description = "OpenAI Realtime model for assistant voice and Twilio calls. Empty disables both when OpenAI is selected."
   type        = string
   default     = ""
 }

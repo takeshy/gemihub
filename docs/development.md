@@ -78,12 +78,19 @@ Update `.env` (see `.env.example` for all options):
 | `DEMO_MODE=false` | Disable demo mode and use real Google / AI integrations |
 | `SESSION_SECRET` | Random secret (32+ characters) used for sessions and token encryption |
 | `GOOGLE_CLOUD_PROJECT` | Google Cloud project ID |
-| `GOOGLE_CLOUD_LOCATION` | Vertex AI location (e.g., `us-central1`) |
-| `VERTEX_MODEL` | Gemini model ID on Vertex AI |
-| `VERTEX_REVIEW_MODEL` | Optional first-theme review model; defaults to `VERTEX_MODEL` in a fresh context |
-| `VERTEX_DESIGN_MODEL` | Optional model for theme and page HTML/CSS generation; defaults to `VERTEX_MODEL` |
+| `VERTEX_PROJECT` | Optional Google Cloud project for AI calls only, including Live and phone reception. Defaults to `GOOGLE_CLOUD_PROJECT`. Firestore continues to use `GOOGLE_CLOUD_PROJECT`. |
+| `GOOGLE_CLOUD_LOCATION` | Vertex AI text endpoint (`global` for the example models) |
+| `VERTEX_MODEL` | Chat, structured output and tools (`gemini-helium`) |
+| `VERTEX_REVIEW_MODEL` | Independent design review (`gemini-helium`). Empty uses `VERTEX_MODEL`. |
+| `VERTEX_DESIGN_MODEL` | Theme and page HTML/CSS generation (`gemini-4-neon`). If Neon is unavailable, leave empty to use `VERTEX_MODEL`. |
+| `GEMINI_IMAGE_MODEL` | Image generation and editing. The default `gemini-nano-banana-3` requires `VERTEX_IMAGE_LOCATION=global`. |
+| `VERTEX_LIVE_MODEL` | Optional voice and phone model (`gemini-3.8-live` in `us-central1`) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Web application OAuth credentials (redirect URI: `${APP_ORIGIN}/auth/google/callback`) |
 | `APP_ORIGIN` | Management origin (e.g., `http://localhost:3000` locally) |
 | `STOREFRONT_BUCKET` | Private Cloud Storage bucket for generated storefront pages (required with Firestore; the in-memory demo keeps them in memory). Deployment creates it: see [infra/README.md](../infra/README.md#generated-storefront-storage) |
+
+Selecting OpenAI in `/admin` also routes new voice chats and Twilio calls to OpenAI Realtime. Set `OPENAI_API_KEY` on the server and `OPENAI_LIVE_MODEL=gpt-realtime-2.1`. An empty voice model disables voice on that provider. Twilio keeps the same webhook. Both design generation and review use `gpt-6.3-astra` in separate requests when configured as in the example.
+
+With a Vertex project configured, even the in-memory demo makes billable AI calls. Leave both project IDs empty for an offline demo.
 
 For PayPal Sandbox testing, also set `PAYPAL_ENVIRONMENT=sandbox`, `PAYPAL_CLIENT_ID`, and `PAYPAL_CLIENT_SECRET_FILE`.

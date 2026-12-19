@@ -318,7 +318,7 @@ export function createMockClient(scenario: Scenario, chatScope?: string): ApiCli
     if (scenario.startsWith("image-") && scenario !== "image-library-empty") {
       const secondId = "b".repeat(64);
       menuImages.set(secondId, menuImages.get(imageId)!);
-      imageMetadata.set(secondId, { id: secondId, name: tr("AIで生成した季節のイメージ.png"), mimeType: "image/png", size: 12000, source: "ai", model: "gemini-nano-banana-2.1", prompt: tr("明るい窓辺に季節の花を飾った、お店の紹介ページ向けの画像"), createdAt: new Date().toISOString(), usedBy: [] });
+      imageMetadata.set(secondId, { id: secondId, name: tr("AIで生成した季節のイメージ.png"), mimeType: "image/png", size: 12000, source: "ai", model: "gemini-nano-banana-3", prompt: tr("明るい窓辺に季節の花を飾った、お店の紹介ページ向けの画像"), createdAt: new Date().toISOString(), usedBy: [] });
       if (scenario === "image-page") { config.header.imageId = imageId; config.pages[0].imageId = secondId; }
     }
   }
@@ -672,7 +672,7 @@ export function createMockClient(scenario: Scenario, chatScope?: string): ApiCli
         const canvas = document.createElement("canvas"); canvas.width = 640; canvas.height = 480;
         const context = canvas.getContext("2d")!; context.fillStyle = "#dfcbd0"; context.fillRect(0, 0, 640, 480); context.fillStyle = "#73555d"; context.font = "32px sans-serif"; context.textAlign = "center"; context.fillText("AI image sample", 320, 240);
         menuImages.set(imageId, { mimeType: "image/png", data: canvas.toDataURL("image/png").split(",")[1] });
-        imageMetadata.set(imageId, { id: imageId, name: String(input.name), mimeType: "image/png", size: 12000, source: "ai", model: "gemini-nano-banana-2.1", prompt: String(input.prompt), createdAt: new Date().toISOString(), usedBy: [] });
+        imageMetadata.set(imageId, { id: imageId, name: String(input.name), mimeType: "image/png", size: 12000, source: "ai", model: "gemini-nano-banana-3", prompt: String(input.prompt), createdAt: new Date().toISOString(), usedBy: [] });
       }
       result = { imageId };
     }

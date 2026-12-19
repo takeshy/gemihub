@@ -179,7 +179,7 @@ export function Assistant({ shop, voice, userEmail, acceptPlan, reload, conversa
   </section>;
 }
 
-/** Gemini Live voice: 16 kHz microphone PCM up, 24 kHz speech down, transcripts into the chat. */
+/** Live voice: 16 kHz microphone PCM up, 24 kHz speech down, transcripts into the chat. */
 function LiveVoice({ shopId, disabled, context, onTurn, onDraft, onError }: AssistantVoiceProps) {
   const [state, setState] = useState<"off" | "connecting" | "on">("off");
   const [caption, setCaption] = useState("");

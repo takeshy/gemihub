@@ -37,7 +37,9 @@ output "shared_vm_registration" {
           PAYPAL_CLIENT_ID                                                = var.paypal_client_id
           PAYPAL_ENVIRONMENT                                              = var.paypal_environment
           ADMIN_EMAILS                                                    = join(",", var.admin_emails)
+          OPENAI_LIVE_MODEL                                               = var.openai_live_model
           OPENAI_MODEL                                                    = var.openai_model
+          OPENAI_DESIGN_MODEL                                             = var.openai_design_model
           OPENAI_REVIEW_MODEL                                             = var.openai_review_model
           OPENAI_IMAGE_MODEL                                              = var.openai_image_model
           VERTEX_LIVE_MODEL                                               = var.live_model

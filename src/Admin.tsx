@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { useApi } from "./api";
 
 type Run = (fn: () => Promise<void>) => Promise<void>;
-type ProviderStatus = { model: string; designModel: string; imageModel: string; ready: boolean; key?: boolean; project?: boolean };
+type ProviderStatus = { model: string; designModel: string; reviewModel: string; liveModel: string; phoneModel: string; imageModel: string; ready: boolean; key?: boolean; project?: boolean };
 type AdminStatus = {
   demoGoogle: { email: string; connectedAt: string; connectedBy: string; rootFolderId?: string; healthy?: boolean } | null;
   judge: { active: boolean; configured: boolean; until: string | null; aiLimit: number; inviteUrl: string; inviteUrlEn: string; inviteUrlJa: string };
@@ -95,16 +95,19 @@ export function Admin({ run }: { run: Run }) {
             <dl className="admin-facts">
               <div><dt>{tr("モデル")}</dt><dd>{info.model || tr("未設定")}</dd></div>
               {info.designModel && <div><dt>{tr("デザイン生成モデル")}</dt><dd>{info.designModel}</dd></div>}
+              {info.reviewModel && <div><dt>{tr("デザイン確認モデル")}</dt><dd>{info.reviewModel}</dd></div>}
+              <div><dt>{tr("音声相談モデル")}</dt><dd>{info.liveModel || tr("未設定")}</dd></div>
+              <div><dt>{tr("電話受付モデル")}</dt><dd>{info.phoneModel || tr("未設定")}</dd></div>
               <div><dt>{tr("画像モデル")}</dt><dd>{info.imageModel || tr("未設定")}</dd></div>
               {provider === "openai" && <div><dt>{tr("APIキー")}</dt><dd>{info.key ? tr("設定済み") : tr("未設定")}</dd></div>}
               <div><dt>{tr("状態")}</dt><dd>{info.ready ? tr("利用できます") : <span className="admin-bad">{tr("設定が足りません")}</span>}</dd></div>
             </dl>
             <div className="admin-actions">
               {status.ai.provider !== provider && <button type="button" className="primary" disabled={!info.ready} onClick={() => run(async () => {
-                if (!confirm(tr("すべてのお店のAIを {0} に切り替えますか？", providerName(provider)))) return;
+                if (!confirm(tr("全店舗のAIを {0} に切り替えますか？ 新しい音声相談と電話受付にも適用され、音声モデルが未設定の機能は利用できなくなります。", providerName(provider)))) return;
                 await api("/api/admin/ai-provider", { provider }); await load();
               })}>{tr("このプロバイダに切り替える")}</button>}
-              <button type="button" disabled={!info.ready} onClick={() => run(async () => { setTest({ provider, ...await api<{ ok: boolean; milliseconds?: number; error?: string }>("/api/admin/ai-test", { provider }) }); })}>{tr("接続テスト")}</button>
+              <button type="button" disabled={!info.ready} onClick={() => run(async () => { setTest({ provider, ...await api<{ ok: boolean; milliseconds?: number; error?: string }>("/api/admin/ai-test", { provider }) }); })}>{tr("テキスト接続テスト")}</button>
             </div>
             {test?.provider === provider && <p className={test.ok ? "notice" : "alert"} role="status">{test.ok ? tr("応答しました（{0} ms）", test.milliseconds) : tr("接続できませんでした：{0}", test.error || "")}</p>}
           </div>;

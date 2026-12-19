@@ -2,7 +2,10 @@ import { AsyncResource } from "node:async_hooks";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, Server } from "node:http";
-import { GoogleGenAI, Modality, Type, type FunctionDeclaration, type FunctionResponse, type LiveConnectParameters, type LiveServerMessage, type Session as LiveSession } from "@google/genai";
+import { voiceRoute, type VoiceConnector, type VoiceRoute } from "./voice.ts";
+import { currentProvider, type AiProvider } from "./llm.ts";
+import type { VoiceSession } from "./openai-realtime.ts";
+import { Modality, Type, type FunctionDeclaration, type FunctionResponse, type LiveServerMessage } from "@google/genai";
 import { WebSocketServer, WebSocket, type RawData } from "ws";
 import { z } from "zod";
 import { intlLocale, tr, type Locale } from "../shared/i18n.ts";
@@ -13,7 +16,7 @@ import { menuSelection, type ShopConfig } from "./domain.ts";
 import { requestLocale } from "./i18n.ts";
 
 // AI phone reception through Twilio Programmable Voice. Twilio streams 8 kHz μ-law audio over a
-// WebSocket; this module converts it to 16 kHz PCM for Gemini Live and back to μ-law for Twilio.
+// WebSocket. OpenAI accepts the original μ-law stream. Gemini uses the PCM bridge below.
 // Only the conversation lives here. Availability, bookings and inquiries go through the deterministic
 // server callbacks supplied by the app, so the model never decides stock, prices or payment rules.
 
@@ -277,42 +280,41 @@ export type PhoneAccess = {
   locale: Locale; callerName?: string; host: PhoneHost;
 };
 export type PhoneAuthorizer = (url: URL) => Promise<PhoneAccess | undefined>;
-export type PhoneConnector = (parameters: LiveConnectParameters) => Promise<LiveSession>;
-export const phoneLiveConfigured = () => !!process.env.GOOGLE_CLOUD_PROJECT && !!(process.env.PHONE_LIVE_MODEL || process.env.VERTEX_LIVE_MODEL);
-const defaultConnector: PhoneConnector = parameters => new GoogleGenAI({
-  vertexai: true, project: process.env.GOOGLE_CLOUD_PROJECT, location: process.env.PHONE_LIVE_LOCATION || process.env.VERTEX_LIVE_LOCATION || "us-central1",
-}).live.connect(parameters);
+export type PhoneConnector = VoiceConnector;
+export const phoneLiveConfigured = (provider: AiProvider = "vertex") => !!voiceRoute(provider, true);
 
 /**
  * Returns a synchronous upgrade dispatcher so the app can share one `upgrade` listener with the
  * assistant voice relay. The handler returns false when the request is not for /phone/stream.
  */
-export function createPhoneUpgrade(authorize: PhoneAuthorizer, connector: PhoneConnector = defaultConnector) {
+export function createPhoneUpgrade(authorize: PhoneAuthorizer, connector?: PhoneConnector) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
   return (req: IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => {
     const url = new URL(req.url || "/", "http://localhost");
     if (url.pathname !== "/phone/stream" && !url.pathname.startsWith("/phone/stream/")) return false;
     void (async () => {
-      const access = phoneLiveConfigured() && twilioCredentials().token.trim() ? await authorize(url).catch(() => undefined) : undefined;
-      if (!access) { socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); socket.destroy(); return; }
+      const route = voiceRoute(await currentProvider(), true);
+      const access = route && twilioCredentials().token.trim() ? await authorize(url).catch(() => undefined) : undefined;
+      if (!access || !route) { socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"); socket.destroy(); return; }
       // Closing the socket lets converse() finalize the call, so a failure is recorded once.
-      sockets.handleUpgrade(req, socket, head, ws => requestLocale.run(access.locale, () => { void converse(ws, access, connector).catch(() => { console.warn(JSON.stringify({ event: "phone_stream_failed", shopId: access.shopId })); ws.close(1011, tr("通話を続けられませんでした")); }); }));
+      sockets.handleUpgrade(req, socket, head, ws => requestLocale.run(access.locale, () => { void converse(ws, access, route, connector).catch(() => { console.warn(JSON.stringify({ event: "phone_stream_failed", shopId: access.shopId })); ws.close(1011, tr("通話を続けられませんでした")); }); }));
     })().catch(() => socket.destroy());
     return true;
   };
 }
 /** Attach the bidirectional Twilio Media Stream WebSocket at /phone/stream. */
-export function attachPhoneReception(server: Server, authorize: PhoneAuthorizer, connector: PhoneConnector = defaultConnector) {
+export function attachPhoneReception(server: Server, authorize: PhoneAuthorizer, connector?: PhoneConnector) {
   const dispatch = createPhoneUpgrade(authorize, connector);
   server.on("upgrade", (req, socket, head) => { dispatch(req, socket, head); });
 }
 
-/** After the audio should have played, how long to wait for the farewell, Gemini or Twilio. */
+/** After the audio should have played, how long to wait for the farewell or Twilio. */
 const finishGraceMs = 5000;
-async function converse(ws: WebSocket, access: PhoneAccess, connector: PhoneConnector) {
-  const bridge = new TwilioAudioBridge();
+async function converse(ws: WebSocket, access: PhoneAccess, route: VoiceRoute, connector: PhoneConnector = route.connect) {
+  const bridge = route.mulaw ? undefined : new TwilioAudioBridge();
+  const mimeType = route.mulaw ? "audio/pcmu" : "audio/pcm;rate=16000";
   const startedAt = new Date().toISOString();
-  let live: LiveSession | undefined;
+  let live: VoiceSession | undefined;
   let streamSid = "", stopped = false, finished = false, started = false, greetingSent = false, greetingTimer: NodeJS.Timeout | undefined;
   let heard = "", spoken = "", transcript: string[] = [];
   const turns: { question: string; answer: string }[] = [];
@@ -328,7 +330,7 @@ async function converse(ws: WebSocket, access: PhoneAccess, connector: PhoneConn
     send({ event: "mark", streamSid, mark: { name: finishMark } });
   };
   const send = (value: unknown) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(value)); };
-  // Neither Gemini's last turn nor Twilio's mark is guaranteed, so a finished call has a deadline.
+  // Neither the last voice turn nor Twilio's mark is guaranteed, so a finished call has a deadline.
   const armFinishDeadline = () => {
     clearTimeout(finishTimer);
     if (!finishRequested) return;
@@ -365,11 +367,11 @@ async function converse(ws: WebSocket, access: PhoneAccess, connector: PhoneConn
   };
   const limit = setTimeout(() => { void finish(); }, 15 * 60000);
   limit.unref();
-  // Socket and Gemini events start outside this call's async context, so they are bound to its locale.
+  // Socket and voice events start outside this call's async context, so they are bound to its locale.
   ws.on("close", AsyncResource.bind(() => { if (!finished) void finish(); else { stopped = true; clearTimeout(limit); } }));
   ws.on("error", AsyncResource.bind(() => { if (!finished) void finish(tr("通話が切断されました")); }));
   // Twilio sends `start` and media immediately after the socket opens. Listen before the
-  // Gemini connection finishes and buffer audio, otherwise the first words are lost.
+  // voice connection finishes and buffer audio, otherwise the first words are lost.
   ws.on("message", AsyncResource.bind((raw: RawData) => {
     try {
       const input = JSON.parse(raw.toString());
@@ -379,13 +381,13 @@ async function converse(ws: WebSocket, access: PhoneAccess, connector: PhoneConn
         started = true;
         for (const payload of pendingMedia.splice(0)) send({ event: "media", streamSid, media: { payload } });
         markPlayback();
-        for (const data of pendingInput.splice(0)) live?.sendRealtimeInput({ audio: { data, mimeType: "audio/pcm;rate=16000" } });
+        for (const data of pendingInput.splice(0)) live?.sendRealtimeInput({ audio: { data, mimeType } });
         startGreeting();
         return;
       }
       if (input.event === "media" && input.media?.payload) {
-        const data = bridge.toGemini(input.media.payload);
-        if (live) live.sendRealtimeInput({ audio: { data, mimeType: "audio/pcm;rate=16000" } });
+        const data = bridge ? bridge.toGemini(input.media.payload) : input.media.payload;
+        if (live) live.sendRealtimeInput({ audio: { data, mimeType } });
         else pendingInput.push(data);
         return;
       }
@@ -441,7 +443,7 @@ async function converse(ws: WebSocket, access: PhoneAccess, connector: PhoneConn
   };
 
   try { live = await connector({
-    model: process.env.PHONE_LIVE_MODEL || process.env.VERTEX_LIVE_MODEL!,
+    model: route.model,
     config: {
       responseModalities: [Modality.AUDIO],
       inputAudioTranscription: {},
@@ -468,7 +470,7 @@ async function converse(ws: WebSocket, access: PhoneAccess, connector: PhoneConn
           armFinishDeadline();
           send({ event: "clear", streamSid });
         }
-        for (const part of content?.modelTurn?.parts || []) if (part.inlineData?.data) media(bridge.fromGemini(part.inlineData.data));
+        for (const part of content?.modelTurn?.parts || []) if (part.inlineData?.data) media(bridge ? bridge.fromGemini(part.inlineData.data) : part.inlineData.data);
         if (content?.turnComplete) {
           if (heard.trim() || spoken.trim()) {
             const turn = { question: heard.trim(), answer: spoken.trim() };
@@ -503,6 +505,6 @@ async function converse(ws: WebSocket, access: PhoneAccess, connector: PhoneConn
     return;
   }
   if (stopped) { try { live.close(); } catch { /* already closed */ } return; }
-  for (const data of pendingInput.splice(0)) live.sendRealtimeInput({ audio: { data, mimeType: "audio/pcm;rate=16000" } });
+  for (const data of pendingInput.splice(0)) live.sendRealtimeInput({ audio: { data, mimeType } });
   startGreeting();
 }

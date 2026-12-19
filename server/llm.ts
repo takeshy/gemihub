@@ -1,6 +1,7 @@
 import { tr } from "../shared/i18n.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { GoogleGenAI, Modality, type Content, type GenerateContentResponse, type Part } from "@google/genai";
+import { vertexClient, vertexProject } from "./vertex.ts";
+import { Modality, type Content, type GenerateContentResponse, type Part } from "@google/genai";
 import OpenAI, { toFile } from "openai";
 import { observedAiCall } from "./ai-diagnostics.ts";
 
@@ -85,10 +86,21 @@ async function withDeadline<T>(timeoutMs: number | undefined, run: (signal?: Abo
   }
 }
 export function openAiStatus() {
-  return { key: !!process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || "", designModel: process.env.OPENAI_DESIGN_MODEL || "", imageModel: process.env.OPENAI_IMAGE_MODEL || "" };
+  const liveModel = process.env.OPENAI_LIVE_MODEL || "";
+  return {
+    key: !!process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || "",
+    designModel: process.env.OPENAI_DESIGN_MODEL || "", reviewModel: process.env.OPENAI_REVIEW_MODEL || "",
+    imageModel: process.env.OPENAI_IMAGE_MODEL || "", liveModel, phoneModel: liveModel,
+  };
 }
 export function vertexStatus() {
-  return { project: !!process.env.GOOGLE_CLOUD_PROJECT, model: process.env.VERTEX_MODEL || "", designModel: process.env.VERTEX_DESIGN_MODEL || "", imageModel: process.env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-2.1" };
+  const liveModel = process.env.VERTEX_LIVE_MODEL || "";
+  return {
+    project: !!vertexProject(), model: process.env.VERTEX_MODEL || "",
+    designModel: process.env.VERTEX_DESIGN_MODEL || "", reviewModel: process.env.VERTEX_REVIEW_MODEL || "",
+    imageModel: process.env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-3",
+    liveModel, phoneModel: process.env.PHONE_LIVE_MODEL || liveModel,
+  };
 }
 /** Whether a provider has the credentials and models every feature needs. */
 export function providerReady(provider: AiProvider) {
@@ -97,9 +109,6 @@ export function providerReady(provider: AiProvider) {
   return s.project && !!s.model;
 }
 
-function vertexClient(location = process.env.GOOGLE_CLOUD_LOCATION || "global") {
-  return new GoogleGenAI({ vertexai: true, project: process.env.GOOGLE_CLOUD_PROJECT, location });
-}
 let openAiClient: OpenAI | undefined;
 let openAiKey = "";
 function openai() {
@@ -114,7 +123,7 @@ export function setOpenAiClient(client: OpenAI | undefined) { openAiClient = cli
 /** Fail early, with the caller's own message, when the selected provider is not configured. */
 export async function requireText(message: string) {
   const provider = await currentProvider();
-  if (provider === "vertex" && (!process.env.GOOGLE_CLOUD_PROJECT || !process.env.VERTEX_MODEL)) throw unavailable(message);
+  if (provider === "vertex" && (!vertexProject() || !process.env.VERTEX_MODEL)) throw unavailable(message);
   if (provider === "openai" && (!process.env.OPENAI_API_KEY || !process.env.OPENAI_MODEL)) throw unavailable(message);
   return provider;
 }
@@ -224,7 +233,7 @@ export async function generateImageData(input: { prompt: string; aspectRatio: st
     const data = response.data?.[0]?.b64_json;
     return data ? { mimeType: "image/jpeg", data, model: status.imageModel } : undefined;
   }
-  if (!process.env.GOOGLE_CLOUD_PROJECT) throw unavailable(tr("AI画像生成にはサーバーの Vertex AI 接続設定が必要です。"));
+  if (!vertexProject()) throw unavailable(tr("AI画像生成にはサーバーの Vertex AI 接続設定が必要です。"));
   await beforeModelCall();
   const model = vertexStatus().imageModel;
   const response = await vertexClient(process.env.VERTEX_IMAGE_LOCATION || process.env.GOOGLE_CLOUD_LOCATION || "global").models.generateContent({

@@ -103,6 +103,7 @@ import { converse, draftText, type ShopData } from "./assistant.ts";
 import { paypalOps, relevantProposals } from "./paypal-ops.ts";
 import { attachAssistantLive, liveConfigured, type LiveConnector } from "./assistant-live.ts";
 import { callerNumber, createPhoneUpgrade, normalizeNumber, phoneLiveConfigured, phoneSettingsOf, phoneSettingsSchema, phoneStreamContext, phoneStreamToken, requirePhoneMenuSelection, samePhoneNumber, spokenPhonePin, twilioCredentials, twimlConnect, twimlGatherPin, twimlSay, validTwilioSignature, withinPhoneHours, type PhoneConnector, type PhoneHost } from "./phone-reception.ts";
+import { vertexProject } from "./vertex.ts";
 import { aiUsage, setProviderResolver, currentProvider, providerReady, testProvider, openAiStatus, vertexStatus, generateJson, withAiDeadline, currentAiSignal, type AiProvider } from "./llm.ts";
 import {
   session,
@@ -268,6 +269,8 @@ function redirect(res: ServerResponse, to: string) {
   res.writeHead(302, { Location: to });
   res.end();
 }
+const useDemoAi = () => demoEnabled() && !vertexProject();
+
 export function createApp(
   store = new Store(),
   intelligence: {
@@ -1349,7 +1352,7 @@ export function createApp(
           kind: "phone", ok: outcome !== "error", operation: "phone_call", outcome, callId: callSid, transcript,
         }, digest(`${shop.id}:phone-call:${callSid}`)));
         if (!settings.enabled) { recordOutcome("closed"); return reply(twimlSay(tr("この電話番号は現在ご利用いただけません。"), sayLanguage)); }
-        if (!shop.published || !phoneLiveConfigured() || !credentials.token.trim()) { recordOutcome("error"); return reply(twimlSay(tr("ただいま電話受付をご利用いただけません。お手数ですが、しばらくしてからおかけ直しください。"), sayLanguage)); }
+        if (!shop.published || !phoneLiveConfigured(await currentProvider()) || !credentials.token.trim()) { recordOutcome("error"); return reply(twimlSay(tr("ただいま電話受付をご利用いただけません。お手数ですが、しばらくしてからおかけ直しください。"), sayLanguage)); }
         if (!withinPhoneHours(settings, new Date(), regionOf(shop.published).timeZone)) { recordOutcome("closed"); return reply(twimlSay(tr("ただいま電話受付の時間外です。営業時間内におかけ直しください。"), sayLanguage)); }
         if (!caller) {
           recordOutcome("blocked", tr("非通知または番号不明の着信"));
@@ -1428,6 +1431,7 @@ export function createApp(
         return;
       }
       if (path === "/api/session" && method === "GET") {
+        const provider = await currentProvider();
         const judgeOwner = !publicHost ? await savedJudgeOwner() : undefined;
         const judgeShop = user?.judge && user.role === "owner" && user.shopId ? await store.shop(user.shopId) : undefined;
         return json(res, {
@@ -1444,10 +1448,10 @@ export function createApp(
               }
             : null,
           demo: demoEnabled(),
-          aiName: (await currentProvider()) === "openai" ? "GPT" : "Gemini",
+          aiName: provider === "openai" ? "GPT" : "Gemini",
           hosted: hosted?.slug,
           invite: accessPasswordEnabled(),
-          assistantVoice: liveConfigured(),
+          assistantVoice: liveConfigured(provider),
           ...(user && isJudgeCustomerEmail(user.email) ? { judgeCustomer: true } : {}),
           ...(user?.judge ? { judgePublished: !!(judgeShop?.judge && !judgeShop.judge.archivedAt && judgeShop.owner === user.email && judgeShop.published) } : {}),
           ...(judgeOwner && judgeOwner.owner.email !== user?.email ? { judgeOwnerAvailable: true } : {}),
@@ -2400,7 +2404,7 @@ export function createApp(
             messages: z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().max(4000) })).max(12).default([]),
           }).parse(await body(req, 100000));
           const generate = async (messages: typeof input.messages) => {
-            const reply = await (intelligence.assistant || converse)({ question: input.question, messages, data: await shopData(shop), demo: demoEnabled() && !process.env.GOOGLE_CLOUD_PROJECT });
+            const reply = await (intelligence.assistant || converse)({ question: input.question, messages, data: await shopData(shop), demo: useDemoAi() });
             const paymentQuestion = reply.sources.some(source => source.path.startsWith("paypal:") || source.path === "sheet:paypal") || /paypal|refund|payment|stuck|alert|返金|支払|止ま|要対応/i.test(input.question);
             // Ledger rules only: the research tools already read PayPal live for this answer, and the
             // hourly check keeps live mismatches, so a question never fans out into many PayPal calls.
@@ -2449,7 +2453,7 @@ export function createApp(
             });
             if(prepared.previous)return json(res,{...prepared.previous,conversationId:prepared.chat.id});
             const context=await articleToolContext(store,prepared.fresh,prepared.config,wikiPaths(input.instruction),crmFiles,store.memory?"":await ownerToken(prepared.fresh)||fail(503,tr("店主のGoogle再接続が必要です")));
-            const result=await intelligence.proposeArticle(input.instruction,input.source,input.title,demoEnabled()&&!process.env.GOOGLE_CLOUD_PROJECT,{...context,messages:conversationContext(prepared.chat)});
+            const result=await intelligence.proposeArticle(input.instruction,input.source,input.title,useDemoAi(),{...context,messages:conversationContext(prepared.chat)});
             const parsed=z.object({title:z.string().min(1).max(160),excerpt:z.string().max(300),body:z.string().min(1).max(20000)}).parse(result);
             for(const imageId of postImageIds(parsed.body))if(!context.files.some(file=>file.imageId===imageId))fail(400,tr("参照できない画像が記事に含まれています"));
             await store.locked(shop.id,async()=>{
@@ -2517,7 +2521,7 @@ export function createApp(
             const hash=digest(JSON.stringify(input));
             const cached=await store.get<{hash:string;metadata:z.infer<typeof articleMetadataSchema>}>("postMetadata",id);
             if(cached){if(cached.hash!==hash)fail(409,tr("記事の内容が変わっています。もう一度保存してください"));return json(res,cached.metadata);}
-            const generated=articleMetadataSchema.parse(await (intelligence.articleMetadata||generateArticleMetadata)(input.content,demoEnabled()&&!process.env.GOOGLE_CLOUD_PROJECT));
+            const generated=articleMetadataSchema.parse(await (intelligence.articleMetadata||generateArticleMetadata)(input.content,useDemoAi()));
             const metadata={...generated,slug:existing?.address?.slug||existing?.draft.slug||generated.slug};
             await store.put("postMetadata",id,{hash,metadata});return json(res,metadata);
           });
@@ -2626,7 +2630,7 @@ export function createApp(
                     const base = previous?.config || current;
                     const next = intelligence.visualAppearance
                       ? await intelligence.visualAppearance(base, instruction + repair, images, { target: input.target, media: input.media, messages, splitStyles: true, onRepair: async () => { currentAiSignal()?.throwIfAborted(); await saveProgress("repairing", visualAttempt); } })
-                      : await intelligence.propose(tr("ペンで選んだ対象 {0} のみ変更する。他の箇所は変更しない。依頼：{1}", input.target, withVisualConversation(instruction + repair, messages)), base, user!.email, demoEnabled() && !process.env.GOOGLE_CLOUD_PROJECT, images, base.region, {}, input.media);
+                      : await intelligence.propose(tr("ペンで選んだ対象 {0} のみ変更する。他の箇所は変更しない。依頼：{1}", input.target, withVisualConversation(instruction + repair, messages)), base, user!.email, useDemoAi(), images, base.region, {}, input.media);
                     validateProposedImages(next.config, visual.config, images);
                     return { config: validateVisualChange(visual.config, next.config, input.target) };
                   }), proposal => visualPhase("review", () => reviewVisual(fresh, { before: current, after: proposal.config, instruction, target: input.target, screen: visual.screen || (input.target.startsWith("part:") ? input.target.slice(5) : input.target.startsWith("page:") ? `page:${input.target.split(":")[1]}` : "reserve"), messages, preview: visual.preview, media: input.media, images }, reviewImages)));
@@ -3068,7 +3072,7 @@ export function createApp(
             const excluded = new Set(savedChat?.messages.slice(-25).map(message=>message.id) || []);
             const relatedHistory = await searchConversationHistory(store,fresh,user!.email,input.question,excluded);
             const interview = !fresh.published ? initialInterviewFacts(savedChat?.messages || [...input.messages, { role: "user", text: input.question, detail: { imageIds: input.imageIds } }]) : undefined;
-            const response = interview?.question ? { answer: interview.question, changeRequest: true, ready: false } : await intelligence.explainSystem(input.intent ? `${requestIntentInstruction[input.intent]}\n${input.question}` : input.question, config, demoEnabled() && !process.env.GOOGLE_CLOUD_PROJECT, { messages: savedChat ? conversationContext({...savedChat,messages:savedChat.messages.filter(message => message.requestId !== input.chat!.requestId)}) : input.messages, history: fresh.history, initialSetup:!fresh.published, relatedHistory, searchHistory:query=>searchConversationHistory(store,fresh,user!.email,query,excluded), ...(images.length ? { images } : {}) });
+            const response = interview?.question ? { answer: interview.question, changeRequest: true, ready: false } : await intelligence.explainSystem(input.intent ? `${requestIntentInstruction[input.intent]}\n${input.question}` : input.question, config, useDemoAi(), { messages: savedChat ? conversationContext({...savedChat,messages:savedChat.messages.filter(message => message.requestId !== input.chat!.requestId)}) : input.messages, history: fresh.history, initialSetup:!fresh.published, relatedHistory, searchHistory:query=>searchConversationHistory(store,fresh,user!.email,query,excluded), ...(images.length ? { images } : {}) });
             if (fresh.published && !same(config, await effective(fresh))) fail(409, tr("回答中にお店の仕様が変わりました。現在の仕様を更新して質問し直してください"));
             let answer: {answer:string;changeRequest:boolean;ready?:boolean} = input.intent === "consult" ? { ...response, changeRequest: false, ready: false } : response;
             if(input.intent==="create-shop"&&answer.ready&&!answeredFinalDetails(savedChat?.messages || [...input.messages,{role:"user",text:input.question}])) answer={answer:tr(finalDetailsQuestion),changeRequest:true,ready:false};
@@ -3372,7 +3376,7 @@ export function createApp(
                       : input.intent ? `${requestIntentInstruction[input.intent]}\n${historicalContext}${savedChat ? conversationContext(savedChat).map(message => `${message.role === "user" ? tr("店主") : "AI"}: ${message.text}`).join("\n") : input.text}` : input.text,
                     visual?.config || current,
                     user!.email,
-                    demoEnabled() && !process.env.GOOGLE_CLOUD_PROJECT,
+                    useDemoAi(),
                     images,
                     // A new shop takes the region from the owner's first visit; later ones keep their own.
                     (visual?.config || current) ? (visual?.config || current)!.region : fresh.regionDefault,

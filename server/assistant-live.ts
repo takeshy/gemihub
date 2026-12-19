@@ -1,22 +1,23 @@
 import { tr } from "../shared/i18n.ts";
 import type { IncomingMessage, Server } from "node:http";
-import { GoogleGenAI, Modality, Type, type FunctionResponse, type LiveConnectParameters, type Session as LiveSession } from "@google/genai";
+import { voiceRoute, type VoiceConnector, type VoiceRoute } from "./voice.ts";
+import { currentProvider, type AiProvider } from "./llm.ts";
+import type { VoiceSession } from "./openai-realtime.ts";
+import { Modality, Type, type FunctionResponse } from "@google/genai";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
+import { localeForRequest, requestLocale } from "./i18n.ts";
 import { origin } from "./auth.ts";
 import { conversationInstruction, conversationTool, draftText, type ShopData, type Source } from "./assistant.ts";
 
-// Voice for the same shop assistant through the Gemini Live API on Vertex AI. The browser streams
-// 16 kHz PCM through this server; Gemini answers in short speech. Live has the same two tools as text
+// Voice for the same shop assistant through the selected provider. The browser streams
+// 16 kHz PCM through this server; the model answers in short speech. Live has the same two tools as text
 // chat: `investigate` (the read-only research layer) and `draft_request`. Drafts are shown on screen
 // and only on-screen approval applies them: spoken agreement is never approval.
 
-export type LiveConnector = (parameters: LiveConnectParameters) => Promise<LiveSession>;
+export type LiveConnector = VoiceConnector;
 export type LiveAccess = { data: ShopData; close?: () => void };
-const defaultConnector: LiveConnector = parameters => new GoogleGenAI({
-  vertexai: true, project: process.env.GOOGLE_CLOUD_PROJECT, location: process.env.VERTEX_LIVE_LOCATION || "us-central1",
-}).live.connect(parameters);
-export const liveConfigured = () => !!process.env.GOOGLE_CLOUD_PROJECT && !!process.env.VERTEX_LIVE_MODEL;
+export const liveConfigured = (provider: AiProvider = "vertex") => !!voiceRoute(provider);
 
 const clientMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("audio"), data: z.string().max(50000).regex(/^[A-Za-z0-9+/]+=*$/) }).strict(),
@@ -27,28 +28,30 @@ const clientMessage = z.discriminatedUnion("type", [
  * Accepts WebSocket upgrades on /api/shops/:id/assistant/live. `authorize` checks the session and
  * shop (and charges a judge's quota once per conversation) and returns the shop's documents.
  */
-export function attachAssistantLive(server: Server, authorize: (req: IncomingMessage, shopId: string) => Promise<LiveAccess | undefined>, connector: LiveConnector = defaultConnector, fallback?: (req: IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => boolean) {
+export function attachAssistantLive(server: Server, authorize: (req: IncomingMessage, shopId: string) => Promise<LiveAccess | undefined>, connector?: LiveConnector, fallback?: (req: IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => boolean) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 65536 });
   server.on("upgrade", (req, socket, head) => {
     void (async () => {
       const url = new URL(req.url || "/", origin());
       const match = url.pathname.match(/^\/api\/shops\/([^/]+)\/assistant\/live$/);
       if (!match) { fallback?.(req, socket, head); return; }
-      const access = req.headers.origin === origin() && req.headers.host === new URL(origin()).host && liveConfigured()
+      const route = req.headers.origin === origin() && req.headers.host === new URL(origin()).host
+        ? voiceRoute(await currentProvider()) : undefined;
+      const access = route
         ? await authorize(req, match[1]).catch(() => undefined) : undefined;
-      if (!access) {
+      if (!access || !route) {
         socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
         socket.destroy();
         return;
       }
       sockets.handleUpgrade(req, socket, head, ws => {
-        void converse(ws, access).catch(() => ws.close(1011, tr("音声会話に接続できませんでした")));
+        void requestLocale.run(localeForRequest(req), () => converse(ws, access, route)).catch(() => ws.close(1011, tr("音声会話に接続できませんでした")));
       });
     })().catch(() => socket.destroy());
   });
 
-  async function converse(ws: WebSocket, access: LiveAccess) {
-    let live: LiveSession | undefined;
+  async function converse(ws: WebSocket, access: LiveAccess, route: VoiceRoute) {
+    let live: VoiceSession | undefined;
     let stopped = false;
     let heard = "", spoken = "";
     let frames = 0, windowStart = Date.now();
@@ -68,8 +71,8 @@ export function attachAssistantLive(server: Server, authorize: (req: IncomingMes
         live?.sendRealtimeInput({ audio: { data: input.data, mimeType: "audio/pcm;rate=16000" } });
       } catch { ws.close(1008, tr("入力を確認してください")); }
     });
-    live = await connector({
-      model: process.env.VERTEX_LIVE_MODEL!,
+    live = await (connector || route.connect)({
+      model: route.model,
       config: {
         responseModalities: [Modality.AUDIO],
         inputAudioTranscription: {},

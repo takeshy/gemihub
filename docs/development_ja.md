@@ -78,12 +78,19 @@ JSON形式のAI呼び出しは、対象判定（`identify`）・デザイン生�
 | `DEMO_MODE=false` | デモモードを無効化し、実際の Google / AI 連携を使用 |
 | `SESSION_SECRET` | 32文字以上のランダムな文字列（セッションとトークンの暗号化に使用） |
 | `GOOGLE_CLOUD_PROJECT` | Google Cloud プロジェクト ID |
-| `GOOGLE_CLOUD_LOCATION` | Vertex AI のロケーション（例：`us-central1`） |
-| `VERTEX_MODEL` | 使用する Gemini モデル ID |
-| `VERTEX_REVIEW_MODEL` | 初回テーマ確認用モデル（省略時は `VERTEX_MODEL` を独立した文脈で使用） |
-| `VERTEX_DESIGN_MODEL` | テーマ・ページのHTML/CSS生成用モデル（省略時は `VERTEX_MODEL`） |
+| `VERTEX_PROJECT` | 音声・電話受付を含む AI 専用のプロジェクト ID。省略時は `GOOGLE_CLOUD_PROJECT`。Firestore は引き続き `GOOGLE_CLOUD_PROJECT` を使用 |
+| `GOOGLE_CLOUD_LOCATION` | Vertex AI のテキスト用ロケーション（設定例では `global`） |
+| `VERTEX_MODEL` | 会話・構造化出力・ツール呼び出し用（`gemini-helium`） |
+| `VERTEX_REVIEW_MODEL` | デザインの独立した確認用（`gemini-helium`）。空欄なら `VERTEX_MODEL` を使用 |
+| `VERTEX_DESIGN_MODEL` | テーマ・ページの HTML/CSS 生成用（`gemini-4-neon`）。Neon が利用できない場合は空欄にすると `VERTEX_MODEL` を使用 |
+| `GEMINI_IMAGE_MODEL` | 画像の生成・編集用。既定の `gemini-nano-banana-3` では `VERTEX_IMAGE_LOCATION=global` を指定 |
+| `VERTEX_LIVE_MODEL` | 音声相談・電話受付用（任意。`us-central1` で `gemini-3.8-live` を使用） |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth クライアントの認証情報（リダイレクトURI: `${APP_ORIGIN}/auth/google/callback`） |
 | `APP_ORIGIN` | 管理画面のオリジン（ローカルでは `http://localhost:3000`） |
 | `STOREFRONT_BUCKET` | 生成した公開ページを置く非公開の Cloud Storage バケット（Firestore 利用時は必須。インメモリのデモではメモリに保存）。作成手順は [infra/README_ja.md](../infra/README_ja.md#公開htmlのバケット配信) を参照 |
+
+`/admin` で OpenAI を選ぶと、新しい音声相談・電話受付も OpenAI Realtime に接続します。サーバー側に `OPENAI_API_KEY` と `OPENAI_LIVE_MODEL=gpt-realtime-2.1` を設定してください。音声モデルが空欄ならそのプロバイダの音声機能は無効です。Twilio の Webhook は共通です。設定例ではデザイン生成・レビューともに `gpt-6.3-astra` を別々のリクエストで使用します。
+
+Vertex AI の接続先を設定すると、メモリ上で動くデモでも AI 利用料が発生します。Vertex AI に接続せずに試すには、両方のプロジェクト ID を空欄にしてください。
 
 PayPal 決済を試す場合は、あわせて `PAYPAL_ENVIRONMENT=sandbox`、`PAYPAL_CLIENT_ID`、`PAYPAL_CLIENT_SECRET_FILE` を設定します。

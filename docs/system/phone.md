@@ -1,12 +1,12 @@
 ---
 type: "Concept"
 title: "AI phone reception"
-description: "How the shop answers calls with Gemini Live, creates cash bookings in the same inventory, records inquiries and keeps searchable transcripts."
-tags: ["phone", "twilio", "gemini-live", "bookings", "inquiries", "logs"]
-updated: "2026-11-07"
+description: "How the shop answers calls with Gemini Live or OpenAI Realtime, creates cash bookings in the same inventory, records inquiries and keeps searchable transcripts."
+tags: ["phone", "twilio", "gemini-live", "openai-realtime", "bookings", "inquiries", "logs"]
+updated: "2026-12-19"
 ---
 
-AI phone reception lets a shop answer calls while the owner is working. Twilio sends the call to gemihub, gemihub connects the audio to Gemini Live, and the assistant uses only the published shop settings. The model never decides availability, prices, payment rules or stock.
+AI phone reception lets a shop answer calls while the owner is working. Twilio sends the call to gemihub, gemihub connects the audio to Gemini Live or OpenAI Realtime, and the assistant uses only the published shop settings. The model never decides availability, prices, payment rules or stock.
 
 # Requirements and routing
 
@@ -15,7 +15,8 @@ AI phone reception lets a shop answer calls while the owner is working. Twilio s
 - The Twilio number's Voice webhook is `https://<host>/phone/incoming`.
 - The webhook checks the Twilio signature with `TWILIO_AUTH_TOKEN`, looks up the shop by the dialled number, and returns TwiML that streams audio to `/phone/stream`.
 - The stream URL path is `/phone/stream/<shop>/<CallSid>/<caller>/<HMAC>` with each component URL-encoded; it has no query parameters, as required by [Twilio Stream](https://www.twilio.com/docs/voice/twiml/stream). The WebSocket upgrade rejects unknown shops, disabled reception, out-of-hours calls, invalid tokens and missing signing secrets. No public fallback signing key is used.
-- `PHONE_STREAM_ORIGIN` overrides the public origin used for the stream (defaults to `APP_ORIGIN`). `PHONE_LIVE_MODEL` overrides `VERTEX_LIVE_MODEL` for phone calls.
+- `PHONE_STREAM_ORIGIN` overrides the public origin used for the stream (defaults to `APP_ORIGIN`).
+- New calls use the provider selected in /admin. On Vertex AI, `PHONE_LIVE_MODEL` overrides `VERTEX_LIVE_MODEL`. OpenAI uses `OPENAI_LIVE_MODEL` for both phone reception and voice chat. A missing voice model disables that channel. Calls never switch providers automatically.
 
 # Judge phone demo
 
@@ -29,7 +30,7 @@ AI phone reception lets a shop answer calls while the owner is working. Twilio s
 
 # Call flow
 
-1. Withheld, anonymous and public/unknown caller IDs, including their numeric keypad spellings such as `+266696687`, are ended with a short request to call back with caller ID. They never reach Gemini and the outcome is logged.
+1. Withheld, anonymous and public/unknown caller IDs, including their numeric keypad spellings such as `+266696687`, are ended with a short request to call back with caller ID. They never reach the voice provider and the outcome is logged.
 2. The AI answers with the shop name and asks whether the call is about a booking or another matter.
 3. For a booking it asks the menu, calls `check_availability`, offers real slots, asks the name and whether there is anything to pass on to the shop, repeats the menu, time, name and cash payment for the caller's agreement, then calls `create_booking`. A message becomes the booking's message and appears in the owner notification. After the booking succeeds, the AI states the confirmed date, time and menu and asks whether there is anything else before ending the call.
 4. For a cash phone booking cancellation, it looks up the caller's booking, confirms the details and uses `cancel_booking` to cancel it any time before the appointment starts.
@@ -50,7 +51,7 @@ The caller never has to say their number, and the AI neither asks for it nor rea
 - A number held by exactly one email-based customer books under that customer. Otherwise the call uses the phone-only customer for the number, created on the first booking or inquiry, so no email is sent. A call never overwrites an existing customer's name.
 - `create_booking` compares `start` as an instant, so a slot still matches when the model rewrites it with an offset or as shop-local time.
 - `finish_call` runs after any other tool in the same turn. It is refused once while a booking or inquiry has failed, or while slots were offered and nothing was booked, so the caller can be told; the second request ends the call. A failure that was never resolved is recorded as outcome `error` and reaches the owner.
-- Booking retries use the Gemini tool-call ID within the Twilio call, and a booking with the same guest, menu, time, staff and options that is still active in the call is reused under any tool-call ID. A separate booking action can create a new reservation after cancellation; retrying a cancelled action cannot report success.
+- Booking retries use the provider tool-call ID within the Twilio call, and a booking with the same guest, menu, time, staff and options that is still active in the call is reused under any tool-call ID. A separate booking action can create a new reservation after cancellation; retrying a cancelled action cannot report success.
 - Callers can cancel an upcoming cash phone booking from the number recorded on the booking any time before the appointment starts, regardless of `rules.cancelHours` or whether PayPal prepayment is enabled. The AI looks up matches, repeats the appointment details and asks the caller to confirm before cancelling. It releases the slot, and no refund applies. The AI directs callers with online bookings to manage them online and records phone booking changes or cancellation requests at or after the appointment start as inquiries for the shop to review.
 
 # Inquiries and notifications
@@ -61,7 +62,7 @@ Accepted inquiries use the existing inquiry store and kanban as `source: "phone"
 
 Every connected call writes one `kind: "phone"` operation log with the Twilio `CallSid`, outcome (`booking`, `inquiry`, `cancelled`, `answered`, `blocked`, `closed`, `ended` or `error`), duration and transcript (up to 10,000 characters). Logs are searchable with `search_shop_logs` and the owner settings screen lists the last seven days. A call ID or booking/inquiry ID can be used as a reference filter.
 
-If a caller disconnects during a tool operation, the server waits for that operation before finalizing the call log and inquiry transcript. For a normal farewell, it waits for the Gemini turn completed after the `finish_call` response and [Twilio's playback mark acknowledgement](https://www.twilio.com/docs/voice/media-streams/websocket-messages#mark-message) before closing the stream. Audio generated after the mark moves the mark behind it. If either signal never arrives, the call ends five seconds after the estimated end of playback. A caller who interrupts the farewell resumes the conversation, which cancels that deadline. The 15-minute call limit still applies.
+If a caller disconnects during a tool operation, the server waits for that operation before finalizing the call log and inquiry transcript. For a normal farewell, it waits for the voice turn completed after the `finish_call` response and [Twilio's playback mark acknowledgement](https://www.twilio.com/docs/voice/media-streams/websocket-messages#mark-message) before closing the stream. Audio generated after the mark moves the mark behind it. If either signal never arrives, the call ends five seconds after the estimated end of playback. A caller who interrupts the farewell resumes the conversation, which cancels that deadline. The 15-minute call limit still applies.
 
 Calls use the shop's language, not a language preference from Twilio: spoken messages, the AI's instructions and tool descriptions, and owner notifications all follow it.
 

@@ -124,9 +124,22 @@ run "judge_access_and_admin" {
   variables {
     admin_emails          = ["admin@example.com"]
     openai_model          = "configured-openai-model"
+    openai_live_model     = "configured-openai-live-model"
+    openai_design_model   = "configured-openai-design-model"
+    openai_review_model   = "configured-openai-review-model"
     openai_image_model    = "configured-openai-image-model"
     judge_phone_number    = "+12025550120"
     judge_phone_number_ja = "+815012345678"
+  }
+  assert {
+    condition = (
+      output.shared_vm_registration.additional_apps.gemihub-web.env.OPENAI_LIVE_MODEL == var.openai_live_model &&
+      output.shared_vm_registration.additional_apps.gemihub-web.env.OPENAI_MODEL == var.openai_model &&
+      output.shared_vm_registration.additional_apps.gemihub-web.env.OPENAI_REVIEW_MODEL == var.openai_review_model &&
+      output.shared_vm_registration.additional_apps.gemihub-web.env.OPENAI_DESIGN_MODEL == var.openai_design_model &&
+      output.shared_vm_registration.additional_apps.gemihub-web.env.OPENAI_IMAGE_MODEL == var.openai_image_model
+    )
+    error_message = "The runtime must receive separate OpenAI text, voice, design, review and image model IDs."
   }
   assert {
     condition = (

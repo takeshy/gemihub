@@ -1045,3 +1045,23 @@ test("a number shared by several accounts books under the phone key", async t =>
   assert.equal((await f.store.get<Booking>("booking", booked.bookingId))!.customer, key);
   ws.close();
 });
+
+test("OpenAI handles phone and assistant availability without Vertex and relays native Twilio audio", async t => {
+  const env = process.env;
+  process.env = {...env, OPENAI_API_KEY:"test", OPENAI_LIVE_MODEL:"realtime-fixture"};
+  t.after(() => { process.env = env; });
+  const f = await fixture(t);
+  delete process.env.GOOGLE_CLOUD_PROJECT;
+  delete process.env.VERTEX_PROJECT;
+  await f.store.put("setting", "aiProvider", {provider:"openai"});
+  assert.equal((await f.call("/api/session")).body.assistantVoice,true);
+  assert.match((await f.webhook("0312345678","CA-OPENAI")).text, /<Stream/);
+  const ws = await f.stream("CA-OPENAI");
+  await f.waitFor(()=>!!f.liveParameters());
+  assert.equal(f.liveParameters().model,"realtime-fixture");
+  const data = Buffer.from([1,2,3,4,255]).toString("base64");
+  const audio = once(ws,"message");
+  f.callbacks().onmessage({serverContent:{modelTurn:{parts:[{inlineData:{data}}]}}});
+  assert.equal(JSON.parse((await audio)[0].toString()).media.payload,data);
+  ws.close();
+});
