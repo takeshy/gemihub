@@ -298,6 +298,9 @@ function json(res: ServerResponse, data: unknown, status = 200) {
   });
   res.end(JSON.stringify(data));
 }
+function siteAdmin(user?: User) {
+  return user?.role === "owner" && !user.proxyShopId && !user.accessPending && isAdmin(user.email) ? user : undefined;
+}
 function languageUrl(to: string) {
   if (getLocale() !== "en") return to;
   const url = new URL(to, origin());
@@ -801,7 +804,7 @@ export function createApp(
     data: Partial<Job> = {},
     id: string = randomUUID(),
   ) {
-    // Judge access never sends mail; the judge menu lists what would have been sent.
+    // Judge access records mail without sending it.
     if (shop.judge && type === "mail") {
       if (await store.get("judgeMail", id)) return;
       await store.put("judgeMail", id, { id, shopId: shop.id, owner: shop.owner, to: data.to || "", ...(data.cc?.length ? { cc: data.cc } : {}), subject: data.subject || "", body: data.body || "", at: new Date().toISOString() } satisfies JudgeMail);
@@ -1532,7 +1535,7 @@ export function createApp(
         if (judgeLine && !originalAccess) {
           const locale = judgeLine === japaneseLine || japaneseForward ? "ja" : "en";
           const language = locale === "ja" ? "ja-JP" : "en-US";
-          const denied = () => reply(requestLocale.run(locale, () => twimlSay(tr("暗証番号を確認できませんでした。審査メニューを確認して、しばらくしてからおかけ直しください。"), language)));
+          const denied = () => reply(requestLocale.run(locale, () => twimlSay(tr("暗証番号を確認できませんでした。しばらくしてからおかけ直しください。"), language)));
           if (!caller) return reply(requestLocale.run(locale, () => twimlSay(tr("恐れ入りますが、番号を通知しておかけ直しください。"), language)));
           const attemptText = url.searchParams.get("pinAttempt");
           const attempt = attemptText === null ? 0 : /^[1-3]$/.test(attemptText) ? Number(attemptText) : 4;
@@ -1540,8 +1543,8 @@ export function createApp(
           const gather = (retry: boolean) => reply(requestLocale.run(locale, () => twimlGatherPin(
             `${origin()}/phone/incoming?pinAttempt=${attempt + 1}${speech ? "&speech=1" : ""}`,
             (retry && speech ? tr("キー入力を確認できない場合は、8桁の番号を1桁ずつお話しください。電話のキーでも入力できます。")
-              : retry ? tr("暗証番号が違うか、お店が利用できません。審査メニューに表示された8桁の暗証番号をもう一度入力してください。")
-              : tr("審査用のお店をご利用の場合は、審査メニューに表示された8桁の暗証番号を電話のキーで入力してください。")), language, speech)));
+              : retry ? tr("暗証番号が違うか、お店が利用できません。8桁の暗証番号をもう一度入力してください。")
+              : tr("審査用のお店をご利用の場合は、8桁の暗証番号を電話のキーで入力してください。")), language, speech)));
           if (!attempt) return gather(false);
           if (attempt > 3 || !params.CallSid) return denied();
           if (!params.Digits && !params.SpeechResult) return attempt < 3 ? gather(true) : denied();
@@ -1582,15 +1585,26 @@ export function createApp(
         const base = process.env.PHONE_STREAM_ORIGIN || origin();
         return reply(twimlConnect(base, shop.id, callSid, caller, pinAccess ? "pin" : false, japaneseForward ? "ja" : undefined));
       }
-      const s = await session(store, req);
-      const user = s?.user && isJudgeEmail(s.user.email) && !judgeActive() ? undefined : s?.user;
+      const adminPage = path === "/admin" || path === "/admin/";
+      const townAdmin = path === "/admin/town" || path.startsWith("/admin/town/");
+      const adminApi = path.startsWith("/api/admin/") || path === "/admin/google/connect";
+      const adminScope = !publicHost && (adminPage || townAdmin || adminApi || path === "/api/session" || path === "/");
+      const s = await session(store, req, adminScope ? "admin" : "shop");
+      const user = s?.user && ((isJudgeEmail(s.user.email) && !judgeActive()) ||
+        (s.user.authMethod === "admin" && !isAdmin(s.user.email))) ? undefined : s?.user;
       if (!proxyPathAllowed(user, path)) fail(403, tr("店主のみ利用できます"));
-      if (town && !publicHost && (path === "/admin/town" || path.startsWith("/admin/town/"))) {
-        if (!user && method === "GET" && ["/admin/town", "/admin/town/"].includes(path)) return redirect(res, "/admin");
-        if (user?.role !== "owner" || user.proxyShopId || user.accessPending || !isAdmin(user.email))
-          fail(404, tr("見つかりません"));
+      const adminUser = siteAdmin(user);
+      const pageRequest = method === "GET" || method === "HEAD";
+      if (!publicHost && pageRequest) {
+        if (adminPage && town && adminUser && url.searchParams.get("next") === "town") return redirect(res, "/admin/town/");
+        if (path === "/admin/") return redirect(res, "/admin" + url.search);
+        if (path === "/" && user?.authMethod === "admin") return redirect(res, "/admin");
+      }
+      if (town && !publicHost && townAdmin) {
+        if (!adminUser && pageRequest && ["/admin/town", "/admin/town/"].includes(path)) return redirect(res, "/admin?next=town");
+        if (!adminUser) fail(404, tr("見つかりません"));
         if (path === "/admin/town") return redirect(res, "/admin/town/");
-        return await town.admin(req, res, user.email);
+        return await town.admin(req, res, adminUser.email);
       }
       const savedJudgeOwner = async () => {
         const id = cookie(req, "gemihub_judge_owner");
@@ -1697,7 +1711,7 @@ export function createApp(
                 ...(user.role === "owner" && user.legacyNotes ? { legacyNotes: true } : {}),
                 ...(user.role === "owner" && user.accessPending ? { accessPending: true } : {}),
                 ...(user.judge ? { judge: true } : {}),
-                ...(user.role === "owner" && !user.proxyShopId && isAdmin(user.email) ? { admin: true } : {}),
+                ...(adminUser ? { admin: true } : {}),
               }
             : null,
           demo: demoEnabled(),
@@ -1772,6 +1786,9 @@ export function createApp(
             503,
             tr("Google ログインはサーバーで設定してください。ローカル確認にはデモモードを利用できます。"),
           );
+        const admin = url.searchParams.get("admin");
+        if (admin !== null && (!["site", "town"].includes(admin) || ["shop", "host", "staffShop"].some(key => url.searchParams.has(key))))
+          fail(400, tr("戻り先が不正です"));
         const staffShopId = url.searchParams.get("staffShop");
         if (staffShopId) {
           const shop = allShops.find(s => s.id === staffShopId && s.published) || fail(404, tr("お店がありません"));
@@ -1806,6 +1823,7 @@ export function createApp(
           verifier,
           locale:getLocale(),
           shopId: shop?.id,
+          ...(admin ? { admin } : {}),
           returnHost,
           expires: Date.now() + 600000,
         });
@@ -1816,9 +1834,9 @@ export function createApp(
         return redirect(
           res,
           oauth().generateAuthUrl({
-            access_type: "offline",
-            prompt: shop ? "select_account" : "consent",
-            scope: shop
+            access_type: admin ? "online" : "offline",
+            prompt: shop || admin ? "select_account" : "consent",
+            scope: shop || admin
               ? ["openid", "email", "profile"]
               : [
                   "openid",
@@ -1853,10 +1871,13 @@ export function createApp(
           email?: string;
           staffId?: string;
           adminDemo?: boolean;
+          admin?: "site" | "town";
         }>("oauth", key);
         if (!pending || pending.expires < Date.now())
           fail(400, tr("ログインの有効期限が切れました"));
         if (pending.locale) { requestLocale.enterWith(pending.locale); res.setHeader("Content-Language", pending.locale); }
+        const adminEntry = pending.admin === "town" ? "/admin?next=town&" : "/admin?";
+        if (pending.admin && url.searchParams.has("error")) return redirect(res, adminEntry + "error=cancelled");
         if (url.searchParams.has("error")) fail(400, pending.staffShopId || pending.calendarShopId
           ? tr("Google ログインとカレンダーの利用許可を完了してください。スタッフ用ログインからやり直せます。")
           : tr("Google ログインと必要なアクセスの許可を完了してください。ログインを最初からやり直してください。"));
@@ -1900,7 +1921,8 @@ export function createApp(
         });
         if (pending.adminDemo) {
           // The operator's demo Drive/Calendar connection stays separate from their own shop token.
-          if (!user || !isAdmin(user.email) || user.email !== pending.email) fail(403, tr("連携を開始したアカウントでログインしてください"));
+          const user = siteAdmin((await session(store, req, "admin"))?.user);
+          if (!user || user.email !== pending.email) fail(403, tr("連携を開始したアカウントでログインしてください"));
           const identity = (await auth.verifyIdToken({ idToken: tokens.id_token!, audience: process.env.GOOGLE_CLIENT_ID })).getPayload();
           if (!identity?.email_verified || !identity.email) fail(403, tr("確認済みの Google アカウントが必要です"));
           if (!tokens.scope?.split(" ").includes(calendarScope)) fail(400, tr("Google Calendar の空き状況へのアクセスを承認してください"));
@@ -1921,6 +1943,13 @@ export function createApp(
         if (!profile?.email_verified || !profile.email)
           fail(403, tr("確認済みの Google アカウントが必要です"));
         const email = profile.email.toLowerCase();
+        if (pending.admin) {
+          if (!isAdmin(email)) return redirect(res, adminEntry + "error=forbidden");
+          // No owner provisioning, invitation, or stored Google grant for operator sign-in.
+          await login(store, res, { email, name: profile.name || email, role: "owner", authMethod: "admin" });
+          appendCookie(res, `gemihub_judge_owner=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${origin().startsWith("https:") ? "; Secure" : ""}`);
+          return redirect(res, town && pending.admin === "town" ? "/admin/town/" : "/admin");
+        }
         const existing = await store.get<User>("user", email);
         const u: User = {
           email,
@@ -2113,8 +2142,9 @@ export function createApp(
         }
         fail(404, tr("見つかりません"));
       }
-      if ((path.startsWith("/api/admin/") || path === "/admin/google/connect") && !publicHost) {
-        if (user?.role !== "owner" || !isAdmin(user.email)) fail(404, tr("見つかりません"));
+      if (adminApi && !publicHost) {
+        if (!adminUser) fail(404, tr("見つかりません"));
+        const user = adminUser;
         if (path === "/admin/google/connect" && method === "GET") {
           if (!process.env.GOOGLE_CLIENT_ID) fail(503, tr("Google ログインはサーバーで設定してください。ローカル確認にはデモモードを利用できます。"));
           const state = randomBytes(32).toString("base64url");
@@ -2124,18 +2154,21 @@ export function createApp(
           return redirect(res, oauth().generateAuthUrl({ access_type: "offline", prompt: "consent select_account", scope: ["openid", "email", "profile", ...(cloudFiles ? [] : ["https://www.googleapis.com/auth/drive.file"]), calendarScope], state, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" as never }));
         }
         if (path === "/api/admin/status" && method === "GET") {
-          const connection = await store.get<DemoGoogle>("demoGoogle", "current");
+          const includeDemo = url.searchParams.get("demo") === "1";
+          const connection = includeDemo ? await store.get<DemoGoogle>("demoGoogle", "current") : undefined;
           let healthy: boolean | undefined;
           if (connection && !store.memory) {
             try { healthy = !!(await clients(connection.refreshToken).auth.getAccessToken()).token; } catch { healthy = false; }
           }
           const setting = await store.get<ProviderSetting>("setting", "aiProvider");
-          const invite = judgeInvite();
+          const invite = includeDemo ? judgeInvite() : "";
           const inviteUrl = invite ? `${origin()}/judge/${invite}` : "";
           return json(res, {
             ...(town ? { town: town.origin } : {}),
-            demoGoogle: connection ? { email: connection.email, connectedAt: connection.connectedAt, connectedBy: connection.connectedBy, rootFolderId: connection.rootFolderId, healthy } : null,
-            judge: { active: judgeActive(), configured: invite.length >= 32, until: judgeUntil()?.toISOString() || null, aiLimit: judgeAiLimit(), inviteUrl, inviteUrlEn: inviteUrl && `${inviteUrl}?lang=en`, inviteUrlJa: inviteUrl && `${inviteUrl}?lang=ja` },
+            ...(includeDemo ? {
+              demoGoogle: connection ? { email: connection.email, connectedAt: connection.connectedAt, connectedBy: connection.connectedBy, rootFolderId: connection.rootFolderId, healthy } : null,
+              judge: { active: judgeActive(), configured: invite.length >= 32, until: judgeUntil()?.toISOString() || null, aiLimit: judgeAiLimit(), inviteUrl, inviteUrlEn: inviteUrl && `${inviteUrl}?lang=en`, inviteUrlJa: inviteUrl && `${inviteUrl}?lang=ja` },
+            } : {}),
             ai: { provider: setting?.provider || "vertex", changedAt: setting?.changedAt, changedBy: setting?.changedBy, vertex: { ...vertexStatus(), ready: providerReady("vertex") }, openai: { ...openAiStatus(), ready: providerReady("openai") } },
           });
         }
@@ -4711,7 +4744,7 @@ export function createApp(
         path !== "/" &&
         (publicHost
           ? !/^\/(blogs|announcements|pages|reserve)(?:\/[a-z0-9-]+)?$/.test(path)
-          : path !== "/manual" && path !== "/settings/migration" && path !== "/admin" && path !== "/judge-menu" && !judgeRoute && !/^\/publication-preview\/[^/]+$/.test(path) &&
+          : path !== "/manual" && path !== "/settings/migration" && path !== "/admin" && !judgeRoute && !/^\/publication-preview\/[^/]+$/.test(path) &&
             !/^\/(s)\/[^/]+(?:\/(blogs|announcements|pages|reserve)(?:\/[a-z0-9-]+)?)?\/?$/.test(
               path,
             ))

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
+import { google } from "googleapis";
 import { createApp } from "../server/app.ts";
 import { digest } from "../server/auth.ts";
 import { Store } from "../server/store.ts";
@@ -10,7 +11,7 @@ import { createTown } from "../server/town.ts";
 test("the production guide shares only the operator's published directory, across restarts", async t => {
   const app = "app.example.org", guide = "town.shops.example.org", origin = "https://" + app;
   const operator = "town-admin@example.org";
-  const settings = { APP_ORIGIN: origin, SITE_DOMAIN: "shops.example.org", ADMIN_EMAILS: operator };
+  const settings = { APP_ORIGIN: origin, SITE_DOMAIN: "shops.example.org", ADMIN_EMAILS: operator, GOOGLE_CLIENT_ID: "test-client", ACCESS_PASSWORD: "invite-only" };
   for (const [key, value] of Object.entries(settings)) {
     const old = process.env[key];
     process.env[key] = value;
@@ -29,14 +30,14 @@ test("the production guide shares only the operator's published directory, acros
     t.after(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
     const port = (server.address() as AddressInfo).port;
     return (host: string, path: string, session = "", data?: unknown, source = origin, method = data ? "PUT" : "GET") =>
-      new Promise<{ status: number; body: string; location?: string }>((resolve, reject) => {
+      new Promise<{ status: number; body: string; location?: string; cookies: string[] }>((resolve, reject) => {
         const req = request({ host: "127.0.0.1", port, path, method,
           headers: { Host: host, Origin: source, Cookie: "gemihub_session=" + session, "Content-Type": "application/json" },
         }, res => {
           let body = "";
           res.setEncoding("utf8");
           res.on("data", chunk => { body += chunk; });
-          res.on("end", () => resolve({ status: res.statusCode!, body, location: res.headers.location }));
+          res.on("end", () => resolve({ status: res.statusCode!, body, location: res.headers.location, cookies: res.headers["set-cookie"] || [] }));
         });
         req.on("error", reject);
         req.end(data ? JSON.stringify(data) : undefined);
@@ -46,6 +47,48 @@ test("the production guide shares only the operator's published directory, acros
   assert.deepEqual(JSON.parse((await blank(guide, "/shops.json")).body).shops, []);
   const get = await start(true);
   const registry = "/admin/town/api/shops";
+  assert.equal((await get(app, "/admin/")).location, "/admin");
+  assert.equal((await get(app, "/admin/town/")).location, "/admin?next=town");
+  assert.equal((await get(app, "/admin/town", "owner")).location, "/admin?next=town");
+  assert.equal((await get(app, "/admin?next=town", "admin")).location, "/admin/town/");
+  assert.equal((await get(app, "/judge-menu", "admin")).status, 404);
+  assert.equal((await get(app, "/auth/google?admin=https://other.example.org/")).status, 400);
+  assert.equal((await get(app, "/auth/google?admin=town&host=other.example.org")).status, 400);
+  const prototype = google.auth.OAuth2.prototype as unknown as Record<"getToken" | "verifyIdToken", (...args: unknown[]) => Promise<unknown>>;
+  let email = "not-an-admin@example.org";
+  t.mock.method(prototype, "getToken", async () => ({ tokens: { id_token: "id" } }));
+  t.mock.method(prototype, "verifyIdToken", async () => ({ getPayload: () => ({ email_verified: true, email }) }));
+  async function signIn(target: "town" | "site", cancel = false) {
+    const start = await get(app, "/auth/google?admin=" + target, "owner");
+    const auth = new URL(start.location!);
+    assert.equal(auth.searchParams.get("prompt"), "select_account");
+    assert.equal(auth.searchParams.get("scope"), "openid email profile");
+    assert.equal(auth.searchParams.get("access_type"), "online");
+    const cookie = start.cookies[0].split(";")[0];
+    const callback = "/auth/google/callback?state=" + auth.searchParams.get("state") + (cancel ? "&error=access_denied" : "&code=test");
+    assert.equal((await get(app, callback, "owner")).status, 400);
+    return get(app, callback, "owner; " + cookie);
+  }
+  assert.equal((await signIn("site", true)).location, "/admin?error=cancelled");
+  const denied = await signIn("town");
+  assert.equal(denied.location, "/admin?next=town&error=forbidden");
+  assert.ok(!denied.cookies.some(cookie => cookie.startsWith("gemihub_session=")));
+  email = operator.toUpperCase();
+  for (const target of ["site", "town"] as const) {
+    const done = await signIn(target);
+    assert.equal(done.location, target === "site" ? "/admin" : "/admin/town/");
+    const token = done.cookies.find(cookie => cookie.startsWith("gemihub_session="))!.split(";")[0].split("=")[1];
+    assert.ok(token);
+    assert.equal(JSON.parse((await get(app, "/api/session", token)).body).user.admin, true);
+    assert.equal((await get(app, registry, token)).status, 200);
+    const status = JSON.parse((await get(app, "/api/admin/status", token)).body);
+    assert.equal(status.town, "https://" + guide);
+    assert.ok(!("judge" in status) && !("demoGoogle" in status));
+    assert.equal((await get(app, "/api/workspace", token)).status, 401);
+    assert.equal((await get(app, "/api/logout", token, {}, origin, "POST")).status, 200);
+    assert.equal((await get(app, registry, token)).status, 404);
+  }
+  assert.deepEqual(await store.list("user"), []);
   assert.equal((await get(app, "/town/?town=nakazaki")).location, "https://" + guide + "/?town=nakazaki");
   assert.equal((await get(app, registry)).status, 404);
   assert.equal((await get(app, registry, "owner")).status, 404);

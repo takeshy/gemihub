@@ -130,7 +130,7 @@ test("judges start without Google, see recorded mail instead of sending it, swit
   const workspace = await (await call("/api/workspace", undefined, judge)).json() as { shops: { publicUrl: string }[] };
   assert.equal(workspace.shops[0].publicUrl, `/s/${shop.slug}`, "judges stay on the management origin");
 
-  // Staff invitations normally send mail; judge shops record it for the judge menu.
+  // Staff invitations normally send mail; judge shops record it without sending.
   assert.equal((await call(`/api/shops/${shop.id}/invite`, { email: "staff@example.com" }, judge)).status, 200);
   const mails = await (await call("/api/judge/mails", undefined, judge)).json() as { to: string; subject: string }[];
   assert.deepEqual(mails.map(mail => mail.to), ["staff@example.com"]);
@@ -529,7 +529,7 @@ test("administrators connect the demo Google account, see judges and switch the 
   assert.equal(denied.status, 400, "Calendar consent is required for the shared demo token");
   assert.deepEqual(await store.get("demoGoogle", "current"), connection, "denied consent preserves the existing connection");
 
-  const status = await (await call("/api/admin/status", undefined, admin)).json() as { judge: { active: boolean; inviteUrlEn: string }; demoGoogle: { email: string }; ai: { provider: string; openai: { ready: boolean } } };
+  const status = await (await call("/api/admin/status?demo=1", undefined, admin)).json() as { judge: { active: boolean; inviteUrlEn: string }; demoGoogle: { email: string }; ai: { provider: string; openai: { ready: boolean } } };
   assert.equal(status.judge.active, true);
   assert.match(status.judge.inviteUrlEn, new RegExp(`/judge/${invite}\\?lang=en$`));
   assert.equal(status.demoGoogle.email, "demo@example.com");

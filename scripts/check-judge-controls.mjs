@@ -44,53 +44,51 @@ try {
     const banner = page.locator('.judge-banner');
     const bar = page.locator('.judge-bar');
     const toggle = () => page.keyboard.press('Control+Shift+L');
+    await page.goto(`${origin}/admin?lang=${language}`);
+    await expect(page.getByRole('heading', {name:label('運営管理')})).toBeVisible();
+    await expect(page.getByRole('alert')).toHaveText(label('このアカウントには運営権限がありません。'));
+    await expect(page.locator('a[href="/auth/google?admin=site"]')).toHaveText(label('別のGoogleアカウントを選択'));
+    await expect(menu).toHaveCount(0);
+    await expect(bar).toHaveCount(0);
+    await expect(banner).toHaveCount(0);
+    await page.screenshot({path:`tmp/judge-controls/admin-${language}-${width}.png`});
+    assert.equal((await context.request.get(`${origin}/judge-menu`)).status(), 404);
     await page.goto(`${origin}/?lang=${language}`);
-    await expect(header).toContainText('John');
+    await expect(header).toContainText(owner.name);
     await expect(menu).toHaveCount(0);await expect(banner).toHaveCount(0);await expect(bar).toHaveCount(0);
     await expect(page.getByRole('button',{name:label('お客様として試す'),exact:true})).toHaveCount(0);
     await toggle();await toggle();await expect(menu).toHaveCount(0);await expect(bar).toHaveCount(0);
     await page.reload();await expect(menu).toHaveCount(0);await expect(banner).toHaveCount(0);await expect(bar).toHaveCount(0);
     await page.screenshot({path:`tmp/judge-controls/before-build-${language}-${width}.png`});
-    await page.goto(`${origin}/judge-menu?lang=${language}`);
-    const home=page.getByRole('link',{name:label('トップページへ戻る'),exact:true});await expect(home).toBeVisible();
-    await expect(home).toHaveAttribute('href','/');await expect(page.getByRole('button',{name:label('お客様として試す'),exact:true})).toBeDisabled();
-    await home.click();await expect(menu).toHaveCount(0);assert.equal(new URL(page.url()).pathname,'/');
     // The store becomes available only after an initial private or public publication.
     shop.published = structuredClone(sample); shop.publication = 'provisional';
     shop.published.staff = []; shop.published.ownerBooking = true; shop.published.hours.closedWeekdays = [];
     await store.saveShop(shop);await page.reload();
-    await expect(bar.getByRole('button',{name:label('お客様として試す'),exact:true})).toBeEnabled();
+    await expect(header).toContainText(owner.name);
+    await expect(bar).toHaveCount(0);
     shop.publication = 'public';await store.saveShop(shop);await page.reload();
-    // Available judge controls remain visible by default; the shortcut hides them for clean recordings.
-    await expect(menu).toBeVisible(); await expect(banner).toBeVisible();
-    await expect(header).toContainText(owner.name); await expect(header).not.toContainText('John');
-    await page.keyboard.press('Control+Shift+Alt+L'); await expect(menu).toBeVisible();
-    await toggle(); await expect(menu).toHaveCount(0); await expect(banner).toHaveCount(0); await expect(header).toContainText('John');
-    await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'L', code: 'KeyL', ctrlKey: true, shiftKey: true, repeat: true })));
+    await expect(header).toContainText(owner.name);
+    await toggle();
     await expect(menu).toHaveCount(0);
-    // A new tab starts with the controls shown; this tab keeps them hidden across reloads.
-    const fresh = await context.newPage();
-    await fresh.goto(`${origin}/?lang=${language}`); await expect(fresh.locator('.app-header a[href="/judge-menu"]')).toBeVisible(); await fresh.close();
+    await expect(bar).toHaveCount(0);
+    await expect(banner).toHaveCount(0);
     assert.equal(roleChanges.length,0,'the shortcut only shows controls and never switches roles');
     assert.equal((await (await context.request.get(`${origin}/api/session`)).json()).user.email,owner.email);
-    await page.reload(); await expect(header).toContainText('John'); await expect(menu).toHaveCount(0);
+    await page.reload(); await expect(header).toContainText(owner.name); await expect(menu).toHaveCount(0);
     await page.screenshot({ path: `tmp/judge-controls/owner-${language}-${width}.png`, fullPage: true });
-    assert.equal((await store.get('user', owner.email)).name, owner.name, 'the display alias never overwrites the judge account');
 
-    // The same shortcut exposes customer switching on the storefront's operation screens
-    // (generated public pages carry no session, so they do not start the app).
+    // Existing trial customers can still finish a booking and recover the original shop.
+    const trialCustomer = () => context.request.post(`${origin}/api/judge/customer`, {headers:{Origin:origin},data:{}});
+    assert.equal((await trialCustomer()).status(), 200);
     await page.goto(`${origin}/s/${shop.slug}?pane=reserve&lang=${language}`);
     await expect(page.locator('.public-nav')).toBeVisible(); await expect(bar).toHaveCount(0);
-    await toggle(); await expect(bar).toBeVisible();
-    await bar.getByRole('button', { name: label('お客様として試す'), exact: true }).click();
     const registration = page.locator('.customer-registration');
     await expect(registration).toBeVisible();
-    await expect(bar).toContainText(label('審査用のお客様としてログイン中です。'));
     const customer = await (await context.request.get(`${origin}/api/session`)).json();
     assert.equal(customer.judgeCustomer, true); assert.notEqual(customer.user.name, 'John');
     await toggle(); await expect(bar).toHaveCount(0);
     await page.reload(); await expect(registration).toBeVisible(); await expect(bar).toHaveCount(0);
-    await expect(registration.getByLabel(label('お名前'), { exact: true })).toHaveValue('John');
+    await registration.getByLabel(label('お名前'), { exact: true }).fill('John');
     await page.screenshot({ path: `tmp/judge-controls/customer-${language}-${width}.png`, fullPage: true });
     // An owner-only shop must offer real slots after trial-customer registration.
     await registration.getByLabel(label('生年月日'),{exact:true}).fill('1990-01-01');
@@ -115,38 +113,22 @@ try {
     assert.equal((await store.bookings(shop.id)).length,1);
     // Opening management as the trial customer offers recovery instead of an empty workspace.
     await page.goto(`${origin}/?lang=${language}`);
-    await expect(page.locator('.judge-menu')).toBeVisible();
+    await expect(page.locator('.judge-menu')).toHaveCount(0);
     await expect(page.getByRole('button',{name:label('アカウントデータを初期化'),exact:true})).toHaveCount(0);
     await Promise.all([page.waitForNavigation(),page.getByRole('button', { name: label('店主に戻る'), exact: true }).click()]);
-    await expect(header).toContainText('John'); await expect(menu).toHaveCount(0);
+    await expect(header).toContainText(owner.name); await expect(menu).toHaveCount(0);
     const restored = await (await context.request.get(`${origin}/api/session`)).json();
     assert.equal(restored.user.email, owner.email); assert.equal(restored.user.judge, true);
-    // Both actions are reachable from the judge menu; reopening the invitation resumes the same shop.
-    await page.goto(`${origin}/judge-menu?lang=${language}`);
-    await expect(page.getByRole('link',{name:label('トップページへ戻る'),exact:true})).toBeVisible();
-    await page.screenshot({path:`tmp/judge-controls/menu-home-${language}-${width}.png`});
-    const demoTitle = language === 'ja' ? 'AI電話受付を試す' : 'Try AI phone reception (Beta)';
-    const phoneDemo = page.getByRole('region', { name: demoTitle, exact: true });
-    await expect(phoneDemo).toContainText(language === 'ja' ? '050-1234-5678' : '(202) 555-0120');
     const phoneStatus = await (await context.request.get(`${origin}/api/judge/status?lang=${language}`)).json();
     assert.match(phoneStatus.phone.pin, /^\d{8}$/);
-    await expect(phoneDemo).toContainText(phoneStatus.phone.pin);
-    await expect(phoneDemo).toContainText(label('電話用の暗証番号'));
-    await expect(phoneDemo.locator('a[href^="tel:"]')).toHaveCount(0);
-    await expect(phoneDemo.locator('input[type="tel"], form')).toHaveCount(0);
-    await expect(phoneDemo).not.toContainText('00000000');
-    await expect(phoneDemo).not.toContainText(language==='ja'?'シャープ':'pound');
-    await expect(phoneDemo).toContainText(label('電話の案内に従い、毎回この8桁の暗証番号を入力してください。番号通知でおかけください。暗証番号はお店の初期化で変わります。'));
     assert.equal(Object.hasOwn(phoneStatus.phone,'caller'),false);
     const removedRegistration=await context.request.post(`${origin}/api/judge/phone`,{headers:{Origin:origin},data:{caller:'2025550101'}});
     assert.equal(removedRegistration.status(),404);
-    await page.screenshot({path:`tmp/judge-controls/phone-pin-only-${language}-${width}.png`,fullPage:true});
-    await page.getByRole('button',{name:label('お客様として試す'),exact:true}).click();
-    await expect(page.locator('.customer-registration')).toBeVisible();
+    assert.equal((await trialCustomer()).status(), 200);
     const shopsBefore=(await store.list('shop')).length;
     await page.goto(`${origin}/judge/${process.env.JUDGE_INVITE}?lang=${language}`);
     await Promise.all([page.waitForNavigation(),page.getByRole('button',{name:label('続きから試す'),exact:true}).click()]);
-    await expect(header).toContainText('John');
+    await expect(header).toContainText(owner.name);
     const resumed=await (await context.request.get(`${origin}/api/session`)).json();
     assert.equal(resumed.user.email,owner.email);assert.equal(resumed.user.shopId,shop.id);
     assert.equal((await store.list('shop')).length,shopsBefore);
@@ -155,15 +137,14 @@ try {
     await store.put('emailLogin', digest(emailToken), {shopId: shop.id, email: 'returning@example.com', origin, expires: Date.now() + 60000});
     const emailLogin = await context.request.post(`${origin}/api/public/${shop.slug}/auth/email/verify`, {headers: {Origin: origin}, data: {token: emailToken}});
     assert.equal(emailLogin.status(), 200);
-    await page.goto(`${origin}/judge-menu?lang=${language}`);
-    await toggle(); // Show the controls hidden earlier for the recording.
+    await page.goto(`${origin}/?lang=${language}`);
     await expect(page.getByRole('button', {name: label('店主に戻る'), exact: true})).toBeVisible();
     await expect(page.getByRole('button', {name: label('お客様として試す'), exact: true})).toHaveCount(0);
     await Promise.all([page.waitForNavigation(), page.getByRole('button', {name: label('店主に戻る'), exact: true}).click()]);
     assert.equal((await (await context.request.get(`${origin}/api/session`)).json()).user.shopId, shop.id);
     assert.deepEqual(errors, []);
     await context.close();
-    console.log(`${language} ${width}px: shortcut preserves roles; owner-only slots, availability retry, booking, management recovery and invitation resume verified.`);
+    console.log(`${language} ${width}px: admin sign-in and retired menu verified; owner-only slots, availability retry, booking, management recovery and invitation resume verified.`);
   }
 } finally {
   await browser?.close();

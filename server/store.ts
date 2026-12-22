@@ -68,8 +68,8 @@ export type User = {
   name: string;
   shopId?: string;
   role: "owner" | "customer";
-  /** Customer email verification never grants shop management permissions. */
-  authMethod?: "email" | "owner-email";
+  /** An admin sign-in verifies identity only and cannot be used for store operations. */
+  authMethod?: "email" | "owner-email" | "admin";
   refreshToken?: string;
   /** Calendar consent obtained during owner sign-in; encrypted, never sent to the browser. */
   calendarRefreshToken?: string;

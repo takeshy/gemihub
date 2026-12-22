@@ -53,20 +53,20 @@ import { MenuImage, MenuImageEditor } from "./MenuImage";
 import { Customers } from "./Customers";
 import { createRequestId } from "./request-id";
 import { dashboardTab, useDashboardNavigation } from "./dashboard-navigation";
-import React, { useCallback, useEffect, useState, useRef, useId } from "react";
+import React, { useEffect, useState, useRef, useId } from "react";
 import { useApi } from "./api";
 import { allowsGuestInquiries, asRestaurant, bookableMenus, bookingStaff, bookingStaffName, bookingMenuName, bookingDates, canDisableReservations, reservationsEnabled, menuSelection, menuAllowsOption, hoursText, specialDaysText, ownerStaffId, type ShopConfig, type Booking } from "../server/domain";
 import type { Shop, User } from "../server/store";
 import "./style.css";
 import "./ManagementTypography.css";
 import { LegacyNotes } from "./LegacyNotes";
-import { JudgeStart, JudgeMenu, JudgeBar, AccessPassword } from "./JudgeAccess";
+import { JudgeStart, ReturnToOwner, AccessPassword } from "./JudgeAccess";
 import { ShopReset } from "./ShopReset";
 import { ThemeProposalNotice } from "./ThemeProposalNotice";
 import { blocksPublication, type ThemeProposalStatus } from "../shared/theme-proposal";
 import { ImageLibrary } from "./ImageLibrary";
 import { articleKinds } from "../shared/article-features";
-import { Admin } from "./Admin";
+import { Admin, AdminLogin } from "./Admin";
 import { Assistant } from "./Assistant";
 import type { PayPalAlertState } from "../server/paypal-ops";
 import type { OwnerIntegrationAlert } from "../server/integration-alerts";
@@ -108,7 +108,7 @@ export type Workspace = Shop & {
   integrationAlerts?: OwnerIntegrationAlert[];
   publicUrl: string;
 };
-export type Session = { fileStorage?: "drive" | "gcs"; user: (User & { admin?: boolean }) | null; demo: boolean; aiName?: AiName; hosted?: string; invite?: boolean; judgeCustomer?: boolean; judgeOwnerAvailable?: boolean; judgePublished?: boolean; assistantVoice?: boolean };
+export type Session = { fileStorage?: "drive" | "gcs"; user: (User & { admin?: boolean }) | null; demo: boolean; aiName?: AiName; hosted?: string; invite?: boolean; judgeCustomer?: boolean; judgeOwnerAvailable?: boolean; assistantVoice?: boolean };
 const weekdays = () => [tr("日"), tr("月"), tr("火"), tr("水"), tr("木"), tr("金"), tr("土")];
 export type AppProps = {
   path?: string;
@@ -132,22 +132,8 @@ export function App({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  // Ctrl+Shift+L toggles operator controls. Judges see theirs once the shop is published, and a hidden choice
-  // survives reloads in the same tab so a recording can hide them once; others start hidden on every load.
-  const judgeControlsKey = "gemihub:judgeControlsHidden";
   const [operatorControlsShown, setOperatorControlsShown] = useState(false);
-  const [judgeControlsHidden, setJudgeControlsHidden] = useState(() => {
-    try { return sessionStorage.getItem(judgeControlsKey) === "1"; } catch { return false; }
-  });
-  const judgeSession = !!(session?.user?.judge || session?.judgeCustomer || session?.judgeOwnerAvailable);
-  useEffect(() => {
-    if (!judgeSession) return;
-    try { sessionStorage.setItem(judgeControlsKey, judgeControlsHidden ? "1" : "0"); } catch { /* storage unavailable */ }
-  }, [judgeSession, judgeControlsHidden]);
   const refresh = () => api<Session>("/api/session").then(next => { setAiName(next.aiName); setSession(next); });
-  const judgePublishedChanged = useCallback((published: boolean) => {
-    setSession(current => current?.user?.judge && current.judgePublished !== published ? { ...current, judgePublished: published } : current);
-  }, []);
   useEffect(() => {
     refresh().catch((e) => setError(e.message));
   }, []);
@@ -156,7 +142,7 @@ export function App({
       if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && !event.isComposing && (event.code === "KeyL" || event.key.toLowerCase() === "l")) {
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) { setOperatorControlsShown(value => !value); setJudgeControlsHidden(value => !value); }
+        if (!event.repeat) setOperatorControlsShown(value => !value);
       }
     };
     window.addEventListener("keydown", toggleOperatorControls, true);
@@ -174,18 +160,14 @@ export function App({
       setBusy(false);
     }
   }
+  const adminPage = path === "/admin" || path === "/admin/";
   const logout = () =>
     run(async () => {
       await api("/api/logout", {});
-      location.href = "/";
+      location.href = adminPage ? "/admin" : "/";
     });
   if (!session)
-    return <div className="loading">{error || tr("お店の準備をしています…")}</div>;
-  const showOperatorControls = judgeSession ? !judgeControlsHidden : operatorControlsShown;
-  const showJudgeControls = showOperatorControls && !!(session.judgePublished || session.judgeCustomer || session.judgeOwnerAvailable);
-  const displaySession = !showJudgeControls && session.user && (session.user.judge || session.judgeCustomer)
-    ? { ...session, user: { ...session.user, name: "John" } }
-    : session;
+    return <div className="loading">{error || (adminPage ? tr("運営管理") : tr("お店の準備をしています…"))}</div>;
   const match = path.match(
     /^\/(s)\/([^/]+)(?:\/(blogs|announcements|pages)(?:\/([a-z0-9-]+))?)?$/,
   );
@@ -204,18 +186,14 @@ export function App({
             <summary>{tr("言語")}</summary>
             <LanguageSwitcher embedded />
           </details>
-          <span className="small muted">
-            {displaySession.user?.name || tr("あなたのお店を、あなたの言葉で。")}
-          </span>
-          {session.user?.role === "owner" && session.user.legacyNotes && <a className="text-button" href="/settings/migration">{tr("旧環境からの引き継ぎ")}</a>}
-          {showJudgeControls && (session.user?.judge || session.judgeCustomer || session.judgeOwnerAvailable) && <a className="text-button" href="/judge-menu">{tr("審査メニュー")}</a>}
-          {showOperatorControls && session.user?.admin && <a className="text-button" href="/admin">{tr("運営管理")}</a>}
-          {session.user?.role === "owner" && session.user.shopId && !session.user.judge && !session.user.legacyNotes && !session.user.accessPending && <ShopReset shopId={session.user.shopId} navigate={navigate} showButton={showOperatorControls} />}
-          {!session.user && <a className="text-button" href="/lp">{tr("サービス紹介")}</a>}
-          {!isPublic && (
-            <a className="text-button" href="/manual">
-              {tr("使い方")}</a>
-          )}
+          {!adminPage && <>
+            <span className="small muted">{session.user?.name || tr("あなたのお店を、あなたの言葉で。")}</span>
+            {session.user?.role === "owner" && session.user.legacyNotes && <a className="text-button" href="/settings/migration">{tr("旧環境からの引き継ぎ")}</a>}
+            {operatorControlsShown && session.user?.admin && <a className="text-button" href="/admin">{tr("運営管理")}</a>}
+            {session.user?.role === "owner" && session.user.shopId && !session.user.judge && !session.user.legacyNotes && !session.user.accessPending && <ShopReset shopId={session.user.shopId} navigate={navigate} showButton={operatorControlsShown} />}
+            {!session.user && <a className="text-button" href="/lp">{tr("サービス紹介")}</a>}
+            <a className="text-button" href="/manual">{tr("使い方")}</a>
+          </>}
           {session.user && (
             <button className="text-button" onClick={logout}>
               {tr("ログアウト")}</button>
@@ -223,11 +201,6 @@ export function App({
         </div>
       </header>}
       <main>
-        {showJudgeControls && session.user?.judge && !isPublic && (
-          <div className="demo-banner judge-banner">
-            {tr("審査員アクセス · メールは送信されません。内容は")}<a href="/judge-menu">{tr("審査メニュー")}</a>{tr("で確認できます。")}</div>
-        )}
-        {showJudgeControls && path !== "/judge-menu" && !session.hosted && (session.judgeCustomer || session.user?.judge || session.judgeOwnerAvailable) && <JudgeBar customer={session.user?.role !== "owner"} recovery={session.judgeOwnerAvailable} published={!!session.judgePublished} run={run} />}
         {error && (
           <div className="alert" role="alert">
             {error}
@@ -243,10 +216,8 @@ export function App({
         )}
         {session.fileStorage === "gcs" && ownerLink ? <OwnerEmailLogin token={ownerLink}/> : /^\/judge\/[^/]+$/.test(path) ? (
           <JudgeStart invite={path.split("/")[2]} signedIn={!!(session.user?.judge || session.judgeCustomer || session.judgeOwnerAvailable)} run={run} />
-        ) : path === "/judge-menu" && (session.user?.judge || session.judgeCustomer || session.judgeOwnerAvailable) ? (
-          <JudgeMenu customer={session.user?.role !== "owner"} canReturnToOwner={session.judgeOwnerAvailable} run={run} />
-        ) : path === "/admin" && session.user?.admin ? (
-          <Admin run={run} />
+        ) : adminPage && !isPublic ? (
+          session.user?.admin ? <Admin run={run} /> : <AdminLogin signedIn={!!session.user} search={search} />
         ) : path !== "/manual" && !isPublic && session.user?.role === "owner" && session.user.accessPending ? (
           <AccessPassword email={session.user.email} run={run} />
         ) : path !== "/manual" && !isPublic && session.user?.role === "owner" && session.user.legacyNotes ? (
@@ -255,7 +226,7 @@ export function App({
           <Manual />
         ) : isPublic ? (
           <PublicShop
-            session={displaySession}
+            session={session}
             search={search}
             initialPane={
               (["reserve", "about", "mine", "contact"].includes(
@@ -279,8 +250,8 @@ export function App({
           <StaffLogin shopId={path.split("/")[2]} />
         ) : /^\/publication-preview\/[^/]+$/.test(path) ? (
           <PublicationPreview shopId={path.split("/")[2]} />
-        ) : session.judgeCustomer || !session.user && session.judgeOwnerAvailable ? (
-          <JudgeMenu customer run={run} />
+        ) : session.judgeCustomer || (session.user?.role !== "owner" && session.judgeOwnerAvailable) ? (
+          <ReturnToOwner run={run} />
         ) : session.user ? (
           <Dashboard
             initialTab={initialTab}
@@ -290,7 +261,6 @@ export function App({
             run={run}
             busy={busy}
             notify={setNotice}
-            onPublishedChange={judgePublishedChanged}
           />
         ) : (
           <Landing demo={session.demo} invite={!!session.invite} run={run} />
@@ -397,7 +367,6 @@ function Dashboard({
   run,
   busy,
   notify,
-  onPublishedChange,
 }: {
   initialTab?: string;
   search: string;
@@ -406,7 +375,6 @@ function Dashboard({
   run: Run;
   busy: boolean;
   notify: (s: string) => void;
-  onPublishedChange?: (published: boolean) => void;
 }) {
   const api = useApi();
   const navigation = useDashboardNavigation(search, initialTab, browserNavigation);
@@ -442,7 +410,6 @@ function Dashboard({
     });
   }, []);
   const shop = shops.find((s) => s.id === chosen) || shops[0];
-  useEffect(() => { if (shop && session.user?.judge) onPublishedChange?.(!!shop.published); }, [shop?.id, !!shop?.published, session.user?.judge, onPublishedChange]);
   const creating = !!shop?.isOwner && !shop.published;
   const publiclyPublished = !!shop?.published && shop.publication !== "provisional";
   const [designStatus, setDesignStatus] = useState<ThemeProposalStatus>("none");

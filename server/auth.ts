@@ -33,11 +33,11 @@ export function cookie(req: IncomingMessage, name: string) {
 }
 export const digest = (s: string) =>
   createHash("sha256").update(s).digest("hex");
-export async function session(store: Store, req: IncomingMessage) {
+export async function session(store: Store, req: IncomingMessage, scope: "shop" | "admin" = "shop") {
   const id = cookie(req, "gemihub_session");
   if (!id) return;
   const s = await store.get<Session>("session", digest(id));
-  if (!s || s.expires < Date.now()) return;
+  if (!s || s.expires < Date.now() || (s.user.authMethod === "admin" && scope !== "admin")) return;
   return s;
 }
 export async function login(store: Store, res: ServerResponse, user: User, expires = Date.now() + 7 * 86400000) {
