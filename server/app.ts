@@ -319,7 +319,8 @@ export function useCloudFiles(store: Pick<Store, "memory">, objects?: Storefront
 }
 
 export function createApp(
-  backend: Store | { store: Store; fictionalDemo: boolean; town?: import("./town.ts").Town } = new Store(),
+  backend: Store | { store: Store; fictionalDemo: boolean; town?: import("./town.ts").Town;
+    englishStorefronts?: ReadonlyMap<string, StorefrontTranslation> } = new Store(),
   intelligence: {
     propose: typeof propose;
     proposeArticle: typeof proposeArticle;
@@ -351,6 +352,7 @@ export function createApp(
   const fictionalDemo = "fictionalDemo" in backend && backend.fictionalDemo === true;
   const town = "store" in backend ? backend.town : undefined;
   const store = "store" in backend ? backend.store : backend;
+  if ("store" in backend) englishStorefronts ??= backend.englishStorefronts;
   const translationFor = (shopId: string) => getLocale() === "en" ? englishStorefronts?.get(shopId) : undefined;
   const logs = new ShopLogs(store);
   const parentOwnerLogin = parentLogin(store);
@@ -1409,6 +1411,7 @@ export function createApp(
       const method = req.method || "GET";
       const host = (req.headers.host || "").split(":")[0].toLowerCase();
       const appHost = new URL(origin()).hostname;
+      if (town && host === town.sampleHost) return await town.sample(req, res);
       if (town && host === town.host) {
         if (await managedAi.handle(req, res, [town.origin])) return;
         return await town.serve(req, res, url);
@@ -4424,7 +4427,14 @@ export function createApp(
                 requestId: z.uuid().optional(),
                 expectedTotal: z.number().min(0).optional(),
               }).strict().parse(await body(req));
-              const customerKey = phoneKey(input.phone);
+              // Keep the demo's per-phone limit without putting contact details in its seat records.
+              const customerKey = fictionalDemo ? "sample:" + digest(shop.id + ":" + phoneKey(input.phone)) : phoneKey(input.phone);
+              if (fictionalDemo) {
+                input.name = tr("デモのお客様");
+                input.phone = "00000000000";
+                input.message = "";
+                input.dietaryNote = "";
+              }
               const requestKey = input.requestId ? `${shop.id}:${customerKey}:${input.requestId}` : undefined;
               const all = await store.bookings(shop.id);
               const previous = requestKey ? all.find(b => b.requestKey === requestKey) : undefined;
@@ -4896,6 +4906,7 @@ export function createApp(
   }, liveConnector, (req, socket, head) => publicLiveUpgrade(req, socket, head) || phoneUpgrade(req, socket, head));
   let stopped = false;
   const timer = setInterval(() => {
+    if (fictionalDemo) return;
     void (async () => {
       await store.cleanup();
       if (stopped) return;

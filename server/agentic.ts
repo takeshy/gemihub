@@ -67,6 +67,21 @@ const router = () => (process.env.AGENT_LLM_ROUTER || "https://api.otari.ai/api/
 const model = () => process.env.AGENT_LLM_MODEL || "alibaba/qwen3.8-flash";
 const themeColor = (config: ShopConfig) => ({ sage: "#3f5d4a", rose: "#8a3d52", navy: "#1f3a5f" })[config.appearance?.accent || "navy"] || "#7a3b1d";
 
+export function storefrontFacts(shop: AgenticShop, site: AgenticSite) {
+  const info = shop.config.industry === "other"
+    ? shopGuideInfo(shop.config, site.origin + site.base + "/")
+    : shopInfo(shop.config, site.origin + site.base + "/reserve");
+  return { id: shop.slug, name: info.shop, industry: shop.config.industry, description: info.description,
+    address: info.address, hours: info.hours,
+    products: [
+      ...(shop.config.products || []).map(name => ({ name, type: "Product" })),
+      // IDs keep same-name items with different prices apart.
+      ...shop.config.menus.filter(menu => menu.active).map(({ id, name, price }) => ({ id: `menu:${id}`, name, price, currency: currencyOf(regionOf(shop.config)), type: shop.config.industry === "restaurant" ? "MenuItem" : "Service" })),
+      ...info.catalog.map(product => ({ ...product, id: `product:${product.id}`, type: "Product" })),
+    ],
+    pageUrl: site.origin + site.base + "/", checkedAt: info.checkedAt };
+}
+
 export function shopManifest(shop: AgenticShop, site: AgenticSite) {
   const name = shop.config.name;
   const guide = shop.config.industry === "other";
@@ -366,18 +381,7 @@ export function agenticSite(options: {
         return await file(res, method, path, headers) || notFound(res);
       }
       if (rest === "facts.json") {
-        const info = shop.config.industry === "other"
-          ? shopGuideInfo(shop.config, site.origin + site.base + "/")
-          : shopInfo(shop.config, site.origin + site.base + "/reserve");
-        const facts = { id: shop.slug, name: info.shop, industry: shop.config.industry, description: info.description,
-          address: info.address, hours: info.hours,
-          products: [
-            ...(shop.config.products || []).map(name => ({ name, type: "Product" })),
-            // IDs keep same-name items with different prices apart.
-            ...shop.config.menus.filter(menu => menu.active).map(({ id, name, price }) => ({ id: `menu:${id}`, name, price, currency: currencyOf(regionOf(shop.config)), type: shop.config.industry === "restaurant" ? "MenuItem" : "Service" })),
-            ...info.catalog.map(product => ({ ...product, id: `product:${product.id}`, type: "Product" })),
-          ],
-          pageUrl: site.origin + site.base + "/", checkedAt: info.checkedAt };
+        const facts = storefrontFacts(shop, site);
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-cache" });
         res.end(method === "HEAD" ? undefined : JSON.stringify(facts));
         return true;

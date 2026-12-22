@@ -7,6 +7,7 @@ import { generatedFiles } from "../admin/store.mjs";
 import { initializeTown, linkTownInputs } from "./hybrid-town-admin.mjs";
 import { createGuide } from "./public-guide.mjs";
 import { digest } from "./town-pack.mjs";
+import { townFactsFromStorefront } from "./town-mcp.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const site = join(root, "site");
@@ -50,13 +51,26 @@ async function serveFile(req, res, name, data) {
   res.end();
 }
 
-export async function mountTown({ origin, shopOrigin, current, publish, files }) {
+export async function mountTown({ origin, shopOrigin, current, publish, files, samples }) {
   let release = await current();
   const initial = await scratch();
   try {
     await mkdir(join(initial, "site"));
-    // An unconfigured production guide never inherits the fictional local shops.
-    await writeFile(join(initial, "site/shops.json"), '{"version":1,"shops":[]}\n');
+    // Seed only a new guide. An operator's saved list (including an empty one)
+    // always wins, so deleted samples do not come back on the next deployment.
+    if (!release) {
+      const shops = samples ? [
+        { id: "nail-takeshy-work", name: "Num05", area: "神奈川県横浜市港北区大倉山", cuisine: "ネイルサロン",
+          address: "神奈川県横浜市港北区大倉山２丁目１０（大倉山公園）", industry: "nail",
+          pageUrl: "https://nail.takeshy.work/", description: "大倉山公園のネイルサロンのデモサイトです。", reservationEnabled: false },
+        ...samples.map(({ facts, ...shop }) => shop),
+      ] : [];
+      await writeFile(join(initial, "site/shops.json"), JSON.stringify({ version: 1, shops }, null, 2) + "\n");
+    }
+    if (samples) {
+      const facts = Object.fromEntries(samples.map(shop => [shop.id, townFactsFromStorefront(shop.facts, shop.pageUrl)]));
+      await writeFile(join(initial, "site/shop-public-facts.json"), JSON.stringify(facts));
+    }
     for (const { path, hash } of release?.entries || []) {
       if (!mutable.test(path) || !/^[a-f0-9]{64}$/.test(hash)) throw new Error("Invalid town release");
       const bytes = await files.read(objectName(hash));

@@ -6,7 +6,17 @@ Agent と Hybrid は `town/` に統合しました。案内サイトと管理画
 
 - [街案内](https://gemihub.net/town/) は [town.shops.gemihub.net](https://town.shops.gemihub.net/) に転送します。案内サイトの Service Worker はこのホスト内だけで動きます。
 - [運営管理](https://gemihub.net/admin) から [街案内の管理](https://gemihub.net/admin/town/) を開けます。gemihub の `ADMIN_EMAILS` に登録した運営者アカウントでログインしてください。店主の管理画面は引き続き [gemihub.net](https://gemihub.net/) です。
-- 初回の店舗一覧は空です。管理画面で「＋ 店を追加」から公開店舗の URL を読み込み、掲載情報を確認して保存します。「街案内の管理」で地図ごとの掲載対象も選べます。
+- 管理画面で「＋ 店を追加」から公開店舗の URL を読み込み、掲載情報を確認して保存します。「街案内の管理」で地図ごとの掲載対象も選べます。
+
+### 旧 Agent のサンプル
+
+本番イメージでは `TOWN_SAMPLES=true` により、初回の一覧に次の5店を用意します。一度管理画面から保存した一覧は、空の一覧も含めて再起動後も優先します。
+
+- [炉端 灯](https://sample.shops.gemihub.net/s/akari/)・[トラットリア ソーレ](https://sample.shops.gemihub.net/s/trattoria-sole/)・[広東 龍](https://sample.shops.gemihub.net/s/kanton-ryu/) で空席の照会と予約を試せます。架空の店舗なので、氏名と電話番号にはテスト用の値を入力してください。予約は専用のメモリ内に限り、再起動でリセットされます。お店への通知や決済は行いません。
+- [文具と器 こまど](https://sample.shops.gemihub.net/s/komado/) は商品と営業時間を問い合わせられる架空の雑貨店です。
+- [Num05](https://nail.takeshy.work/) は既存のネイルサロンのデモサイトです。案内からは公開ページにリンクします。
+
+架空4店の写真・デザイン・日英の記事は gemihub-agent の `865b8f7` から取り込みました。5店のエリアは横浜・大倉山です。大阪・中崎町のオフライン地図では掲載対象外です。
 
 Docker イメージは `TOWN_ENABLED=true` で起動します。`SITE_DOMAIN` のワイルドカード内で `town` を案内サイト用に使います。店舗一覧・資料・地図・デザインは既存の非公開バケット `STOREFRONT_BUCKET` の `town/objects/` に保存し、Firestore の `setting/townRelease` で公開する版を指定します。アプリの再起動時に公開中の版を復元します。街案内だけを無効にする場合は環境変数 `TOWN_ENABLED=false` を指定します。
 

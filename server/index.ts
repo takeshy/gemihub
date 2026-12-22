@@ -24,7 +24,7 @@ if (process.env.SEED === "restaurant-demo" || process.env.SEED === "town-demo") 
   console.log(`Demo restaurants: ${seeded.shops.join(", ")} (tonight ${seeded.today}, banquet day ${seeded.banquetDate})`);
 }
 const town = process.env.TOWN_ENABLED === "true" && process.env.SITE_DOMAIN
-  ? (await import("./town.ts")).createTown(store, origin(), process.env.SITE_DOMAIN)
+  ? (await import("./town.ts")).createTown(store, origin(), process.env.SITE_DOMAIN, process.env.TOWN_SAMPLES === "true")
   : undefined;
 if (town) process.env.AGENT_PARENT_URL = town.origin;
 const server = createApp(town ? { store, fictionalDemo: false, town } : store);
