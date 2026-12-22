@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["server", "src", "vite.config.ts"],
+  "exclude": ["src/stories"]
+}

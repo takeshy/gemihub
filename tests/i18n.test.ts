@@ -55,7 +55,7 @@ test("API language precedence is request-local and language does not weaken auth
   await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
   const origin=`http://127.0.0.1:${(server.address() as AddressInfo).port}`; process.env.APP_ORIGIN=origin;
   t.after(async()=>{await new Promise<void>(resolve=>server.close(()=>resolve())); await store.close();});
-  const requests: {headers:Record<string,string>;expected:string;lang:string;query?:string}[]=[{headers:{"X-Gemihub-Language":"en"},expected:"Log in with a Google account",lang:"en"},{headers:{Cookie:"gemihub_locale=en"},expected:"Log in with a Google account",lang:"en"},{headers:{Cookie:"gemihub_locale=en","X-Gemihub-Language":"ja"},expected:"Google アカウントでログインしてください",lang:"ja"},{headers:{"X-Gemihub-Language":"en"},query:"?lang=ja",expected:"Google アカウントでログインしてください",lang:"ja"},{headers:{"X-Gemihub-Language":"invalid"},expected:"Google アカウントでログインしてください",lang:"ja"}];
+  const requests: {headers:Record<string,string>;expected:string;lang:string;query?:string}[]=[{headers:{"X-Gemihub-Language":"en"},expected:"Please log in",lang:"en"},{headers:{Cookie:"gemihub_locale=en"},expected:"Please log in",lang:"en"},{headers:{Cookie:"gemihub_locale=en","X-Gemihub-Language":"ja"},expected:"ログインしてください",lang:"ja"},{headers:{"X-Gemihub-Language":"en"},query:"?lang=ja",expected:"ログインしてください",lang:"ja"},{headers:{"X-Gemihub-Language":"invalid"},expected:"ログインしてください",lang:"ja"}];
   await Promise.all(requests.map(async({headers,expected,lang,query=""})=>{
     const response=await fetch(`${origin}/api/workspace${query}`,{headers});
     assert.equal(response.status,401); assert.equal(response.headers.get("Content-Language"),lang);

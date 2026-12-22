@@ -1,0 +1,19 @@
+/* Hold the current storefront until the next document is ready to paint, including inside the guide. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+.restaurant-ai-toggle { position: fixed; right: 20px; bottom: 20px; z-index: 20; border: 0; border-radius: 999px; padding: 12px 22px; background: #7a3b1d; color: #fff; font: 700 16px/1.5 system-ui, sans-serif; cursor: pointer; box-shadow: 0 4px 20px #0003; }
+body.assistant-open .restaurant-ai-toggle { display: none; }
+.shop-voice-heading { display:flex; flex:1; min-width:0; align-items:center; gap:12px; }
+.shop-voice-heading h2 { flex:0 1 auto; min-width:0; }
+.shop-voice-controls { flex:none; }
+.assistant-sidebar-header:has(.shop-voice-controls) { height:auto; }
+@media (max-width:600px) {
+  .assistant-sidebar-header:has(.shop-voice-controls:not([hidden])) { flex-wrap:wrap; justify-content:flex-end; }
+  .assistant-sidebar-header:has(.shop-voice-controls:not([hidden])) .shop-voice-heading { flex-basis:100%; }
+  .shop-voice-heading h2 { flex:1; }
+}
+.restaurant-reservation-page [hidden], .restaurant-reservation[hidden], .restaurant-reservation [hidden], .assistant-sidebar[hidden] { display: none !important; }
+.restaurant-reservation, .assistant-sidebar { --shop-primary: #7a3b1d; --ink: #1f2328; --muted: #59636e; --line: #d0d7de; --soft: #f6f4f1; }

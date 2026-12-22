@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env --import tsx --watch server/index.ts",
     "dev:web": "vite --host 0.0.0.0",
-    "build": "tsc --noEmit && vite build && vite build --mode drive",
+    "build": "tsc -p tsconfig.build.json && vite build && vite build --mode drive",
     "start": "node --env-file-if-exists=.env --import tsx server/index.ts",
     "test": "tsx --test tests/*.test.ts",
     "check": "tsc --noEmit",
@@ -111,11 +111,23 @@
     "capture:manual:history": "node scripts/capture-manual-history.mjs",
     "check:manual:history": "node scripts/capture-manual-history.mjs --check",
     "capture:manual:guides": "node scripts/capture-manual-guides.mjs",
-    "check:manual:guides": "node scripts/capture-manual-guides.mjs --check"
+    "check:manual:guides": "node scripts/capture-manual-guides.mjs --check",
+    "migrate:storage": "node --env-file-if-exists=.env --import tsx scripts/migrate-drive-storage.ts",
+    "check:reservation-sidebar": "node --import tsx scripts/check-reservation-sidebar.mjs",
+    "prepare:town": "node scripts/prepare-town.mjs",
+    "build:town": "npm run prepare:town && npm run build --workspaces",
+    "check:town": "npm run prepare:town && npm run check --workspaces",
+    "test:town": "npm run prepare:town && npm test --workspaces",
+    "dev:agent": "npm run prepare:town && npm run dev:demo -w agent",
+    "dev:hybrid": "npm run prepare:town && npm run build:finder -w hybrid && npm run dev:hybrid -w hybrid",
+    "prepare": "npm run prepare:town",
+    "build:all": "npm run build && npm run build:town",
+    "check:all": "npm run check && npm run check:town",
+    "test:all": "npm test && npm run test:town"
   },
   "dependencies": {
     "@google-cloud/firestore": "^7.11.6",
-    "@google/genai": "2.13.0",
+    "@google/genai": "2.32.0",
     "@noble/hashes": "^2.4.0",
     "googleapis": "171.3.0",
     "openai": "7.39.0",
@@ -143,5 +155,9 @@
     "tsx": "^4.21.0",
     "typescript": "^5.9.2",
     "vite": "^7.1.7"
-  }
+  },
+  "workspaces": [
+    "agent",
+    "hybrid"
+  ]
 }

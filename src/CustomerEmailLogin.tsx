@@ -8,7 +8,7 @@ function readLink() {
   return { open: params.has("email-login"), token: params.get("email-login") || "" };
 }
 
-export function CustomerEmailLogin({ base, shopName, googleAuthUrl, open, onClose }: { base: string; shopName: string; googleAuthUrl?: string; open: boolean; onClose: () => void }) {
+export function CustomerEmailLogin({ loginOnly, base, shopName, googleAuthUrl, open, onClose }: { loginOnly?: boolean; base: string; shopName: string; googleAuthUrl?: string; open: boolean; onClose: () => void }) {
   const api = useApi();
   const dialog = useRef<HTMLDialogElement>(null);
   const [link, setLink] = useState(readLink);
@@ -50,7 +50,7 @@ export function CustomerEmailLogin({ base, shopName, googleAuthUrl, open, onClos
     finally { setBusy(false); }
   }
   return <dialog ref={dialog} className="customer-email-login" aria-labelledby="customer-email-title" onCancel={event => { event.preventDefault(); close(); }}>
-    <div className="section-top"><h2 id="customer-email-title">{link.token ? tr("メールアドレスを確認") : tr("会員登録・ログイン")}</h2><button type="button" aria-label={tr("閉じる")} disabled={busy} onClick={close}>×</button></div>
+    <div className="section-top"><h2 id="customer-email-title">{link.token ? tr("メールアドレスを確認") : loginOnly ? tr("ログイン") : tr("会員登録・ログイン")}</h2><button type="button" aria-label={tr("閉じる")} disabled={busy} onClick={close}>×</button></div>
     <p className="small muted">{shopName}</p>
     {error && <p role="alert" className="alert">{error}</p>}
     {link.token ? <>

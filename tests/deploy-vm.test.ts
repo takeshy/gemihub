@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 
@@ -28,15 +28,21 @@ if (args[0] === 'compute' && args[1] === 'ssh') {
 }
 `;
     for (const name of ["gcloud", "mkdir", "chmod", "sleep"]) await writeFile(join(bin, name), fake, { mode: 0o755 });
-    const result = spawnSync("bash", [resolve("infra/deploy-vm.sh"), "project", "zone", "instance", "registry/app:version", enabled], {
+    // Use Git Bash on Windows so the isolated command fakes and node share the same filesystem.
+    const bash = process.platform === "win32" ? join(process.env.ProgramFiles!, "Git/bin/bash.exe") : "bash";
+    // Git Bash prepends its system utilities to PATH on startup. Put all fakes first again.
+    const prefix = process.platform === "win32"
+      ? ["-c", 'export PATH="$(cygpath -u "$1"):$PATH" && shift && exec bash "$@"', "test", bin]
+      : [];
+    const result = spawnSync(bash, [...prefix, resolve("infra/deploy-vm.sh"), "project", "zone", "instance", "registry/app:version", enabled], {
       // The Node-based command fakes must not inherit the test runner protocol.
-      env: { ...process.env, NODE_TEST_CONTEXT: undefined, PATH: `${bin}:${process.env.PATH}`, TMPDIR: dir,
+      env: { ...process.env, NODE_TEST_CONTEXT: undefined, PATH: `${bin}${delimiter}${process.env.PATH}`, TMPDIR: dir,
         DEPLOY_TEST_LOG: log, DEPLOY_TEST_FAILURES: String(failures), DEPLOY_TEST_DEPLOY_STATUS: String(deployStatus), DEPLOY_TEST_PROBE_STATUS: String(probeStatus) },
       encoding: "utf8",
     });
     const calls: { tool: string; args: string[] }[] = await readFile(log, "utf8").then(text => text.trim().split("\n").map(line => JSON.parse(line))).catch(() => []);
     return { ...result, calls };
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 4 }); }
 }
 const ssh = (calls: {tool:string;args:string[]}[]) => calls.filter(c => c.tool === "gcloud" && c.args[1] === "ssh");
 

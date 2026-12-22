@@ -1,3 +1,4 @@
+import { useCloudFiles } from "./CloudFiles";
 import { tr, intlLocale } from "../shared/i18n";
 import { useEffect, useState } from "react";
 import { useApi } from "./api";
@@ -8,6 +9,7 @@ const at = (value: string) => new Date(value).toLocaleString(intlLocale(), { tim
 
 /** The shared invitation page. Judges start without Google; the same browser resumes its account. */
 export function JudgeStart({ invite, signedIn, run }: { invite: string; signedIn: boolean; run: Run }) {
+  const cloudFiles = useCloudFiles();
   const api = useApi();
   const [starting, setStarting] = useState(false);
   return <section className="panel judge-access" aria-labelledby="judge-start-title">
@@ -16,7 +18,7 @@ export function JudgeStart({ invite, signedIn, run }: { invite: string; signedIn
     <p>{tr("Google アカウントなしで、店主としてお店づくりから予約・PayPal Sandbox の支払いまで試せます。")}</p>
     <ul>
       <li>{tr("メールは送信されません。送信されるはずのメールは「審査メニュー」で確認できます。")}</li>
-      <li>{tr("データは運営者の Google Drive に審査員ごとに保存し、審査終了後に削除します。")}</li>
+      <li>{(cloudFiles ? tr("データはCloud Storageに審査員ごとに保存し、審査終了後に削除します。") : tr("データは運営者の Google Drive に審査員ごとに保存し、審査終了後に削除します。"))}</li>
       <li>{tr("このブラウザでは同じアカウントを続けて使えます。別のブラウザや端末では新しいアカウントになります。")}</li>
     </ul>
     <div className="judge-actions">

@@ -1,3 +1,4 @@
+import geminiModels from "../../shared/gemini-models.json" with { type: "json" };
 import { sampleConfig, samplePrice } from "./sample-data";
 import { storefrontText } from "../../shared/storefront-copy";
 import { screenStarter, type ScreenId } from "../../shared/screens";

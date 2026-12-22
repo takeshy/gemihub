@@ -1,0 +1,33 @@
+/agent-manifest.json
+  Access-Control-Allow-Origin: *
+
+/reservation_finder.network.json
+  Access-Control-Allow-Origin: *
+
+/links.json
+  Access-Control-Allow-Origin: *
+
+/agent-mcp.json
+  Access-Control-Allow-Origin: *
+
+/.well-known/nsdeploy.json
+  Access-Control-Allow-Origin: *
+
+/.well-known/nsdeploy-agent.json
+  Access-Control-Allow-Origin: *
+
+/chat-documents.json
+  Cache-Control: no-store
+
+/*
+  Referrer-Policy: no-referrer
+  X-Content-Type-Options: nosniff
+
+/
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http://localhost:* http://127.0.0.1:* http://[::1]:*; frame-src 'self' https://maps.google.com https://www.google.com https://town.example.invalid; worker-src 'self' blob:; img-src 'self' data: https:; object-src 'none'; base-uri 'none'; form-action 'self'
+
+/index.html
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http://localhost:* http://127.0.0.1:* http://[::1]:*; frame-src 'self' https://maps.google.com https://www.google.com https://town.example.invalid; worker-src 'self' blob:; img-src 'self' data: https:; object-src 'none'; base-uri 'none'; form-action 'self'
+
+/runtime/sandbox-worker.js
+  Content-Security-Policy: default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'

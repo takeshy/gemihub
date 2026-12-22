@@ -1,3 +1,5 @@
+import { shopStorage } from "../server/shop-storage.ts";
+import { memoryStorefrontFiles } from "../server/storefront-files.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -26,7 +28,7 @@ async function setup(t: TestContext) {
   config.hours.closedWeekdays = [];
   config.rules.payment = { enabled: true, refundTiers: structuredClone(defaultRefundTiers) };
   shop.published = config;
-  shop.google = { folderId: "folder", specId: "spec", historyId: "history" };
+  shop.storage = await shopStorage(store).provision(shop, config, "");
   await store.saveShop(shop);
   await store.put("user", shop.owner, { email: shop.owner, role: "owner", refreshToken: encrypt("refresh") });
   const email = "customer@example.com";
@@ -37,11 +39,8 @@ async function setup(t: TestContext) {
   await store.put("job", "files", { id: "files", shopId: shop.id, type: "posts", attempts: 0 });
   const fileStarted = deferred(), finishFiles = deferred(), paymentStarted = deferred(), finishPayment = deferred();
   let fileId = 0, blockPayment = false;
-  t.mock.method(google, "drive", (() => ({ files: {
-    async create() { fileStarted.resolve(); await finishFiles.promise; return { data: { id: `file-${++fileId}` } }; },
-    async get() { return { data: { parents: ["folder"] } }; },
-    async update() { return { data: {} }; },
-  } })) as never);
+  const objects = memoryStorefrontFiles(store);
+  const fileObjects = { ...objects, async write(...args: Parameters<typeof objects.write>) { fileStarted.resolve(); await finishFiles.promise; await objects.write(...args); } };
   const sent: string[] = [];
   t.mock.method(google, "gmail", (() => ({ users: { messages: { async send(input: any) { sent.push(input.requestBody.raw); } } } })) as never);
   const orders = new Map<string, PayPalOrder>();
@@ -62,7 +61,7 @@ async function setup(t: TestContext) {
     async refund(_capture, amount, id, currency = "JPY") { calls.refund++; return { id, status: "COMPLETED", amount: { currency_code: currency, value: paypalValue(amount, currency) } }; },
     async refundStatus() { throw new Error("unexpected poll"); },
   };
-  const server = createApp(store, undefined, undefined, undefined, gateway);
+  const server = createApp(store, undefined, undefined, undefined, gateway, undefined, undefined, undefined, undefined, undefined, fileObjects);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   process.env.APP_ORIGIN = origin;
@@ -79,7 +78,7 @@ async function setup(t: TestContext) {
   return { store, shop, call, input, slot, menu, email, gateway, calls, sent, fileStarted, finishFiles, paymentStarted, finishPayment, blockPayment: () => { blockPayment = true; } };
 }
 
-test("initial page data loads during a blocked Drive export for owners, customers and visitors", { timeout: 10000 }, async t => {
+test("initial page data loads during a blocked storage export for owners, customers and visitors", { timeout: 10000 }, async t => {
   const f = await setup(t), base = `/api/public/${f.shop.slug}`;
   const retry = f.call(`/api/shops/${f.shop.id}/retry`, {}, "owner", 9000);
   await f.fileStarted.promise;
@@ -130,7 +129,7 @@ test("initial page reads reject a shop archived or unpublished after route looku
   assert.equal(unpublished.status, 404); assert.equal(unpublished.body.config, undefined);
 });
 
-test("a blocked Drive export does not block bookings, captures, refunds or operation reads", { timeout: 10000 }, async t => {
+test("a blocked storage export does not block bookings, captures, refunds or operation reads", { timeout: 10000 }, async t => {
   const f = await setup(t), base = `/api/public/${f.shop.slug}`;
   const retry = f.call(`/api/shops/${f.shop.id}/retry`, {}, "owner");
   await f.fileStarted.promise;
@@ -169,7 +168,7 @@ test("file synchronization completes even while payment reconciliation is waitin
   assert.equal(f.sent.length, 1, "the newly completed payment's notice is delivered after reconciliation");
 });
 
-test("replacement booking payment and notices finish during a blocked export; shop history is applied after configuration work", { timeout: 10000 }, async t => {
+test("replacement booking payment and notices finish during a blocked storage export; shop history is applied after configuration work", { timeout: 10000 }, async t => {
   const f = await setup(t), base = `/api/public/${f.shop.slug}`;
   const created = await f.call(`${base}/bookings`, f.input());
   const id = created.body.checkout.id;

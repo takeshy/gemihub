@@ -13,18 +13,26 @@ export type Checkout = {
   phase: "creating" | "awaiting_approval" | "capturing" | "captured" | "confirmed" | "expired" | "failed";
   expires: number; createdAt: number; captureAttemptedAt?: number;
   orderId?: string; approvalUrl?: string; review?: boolean;
-  returnUrl: string; cancelUrl: string; synced?: string;
+  returnUrl: string; cancelUrl: string; synced?: string; notifiedSnapshot?: string;
   /** The shop's currency when the checkout began; absent on older checkouts, which are yen. */
   currency?: Currency;
   /** Keep checkout branding stable if the shop is renamed while payment is pending. */
   brandName?: string;
 };
 const fail = (status: number, message: string): never => { throw Object.assign(new Error(message), { status }); };
+const bookingSnapshot = (booking: Booking) => createHash("sha256").update(JSON.stringify(booking)).digest("hex");
+export function checkoutNeedsReconciliation(c: Checkout) {
+  if (c.phase !== "confirmed") return c.phase !== "expired" && c.phase !== "failed";
+  const refund = c.booking.payment?.cancellation;
+  if (refund && ["pending", "retrying", "awaiting_funds"].includes(refund.status)) return true;
+  if (c.booking.transfers?.some(entry => ["pending", "retrying", "awaiting_funds"].includes(entry.refund.status))) return true;
+  return !c.synced || c.notifiedSnapshot !== c.synced || c.synced !== bookingSnapshot(c.booking);
+}
 export function checkoutHolding(c: Checkout, now = Date.now()) {
   return ["capturing", "captured"].includes(c.phase) || (["creating", "awaiting_approval"].includes(c.phase) && c.expires > now);
 }
 export async function paymentHolds(store: Store, shopId: string, exclude?: string) {
-  return (await store.list<Checkout>("checkout")).filter(c => c.shopId === shopId && c.id !== exclude && checkoutHolding(c)).map(c => c.booking);
+  return (await store.recordsForShopId<Checkout>("checkout", shopId)).filter(c => c.id !== exclude && checkoutHolding(c)).map(c => c.booking);
 }
 export function checkoutView(c: Checkout) {
   return { id: c.id, phase: c.phase, expires: c.expires, approvalUrl: c.phase === "awaiting_approval" ? c.approvalUrl : undefined, review: !!c.review, start: c.booking.start, amount: c.booking.price, currency: c.currency || "JPY" };
@@ -36,7 +44,8 @@ export function paymentService(store: Store, gateway: PaymentGateway, onChange: 
     if (c.environment !== gateway.environment) fail(503, tr("この支払いのPayPal環境とサーバーの設定が一致しません。お店にお問い合わせください。"));
   }
   async function sync(c: Checkout) {
-    const snapshot = createHash("sha256").update(JSON.stringify(c.booking)).digest("hex");
+    const snapshot = bookingSnapshot(c.booking);
+    if (c.phase === "confirmed" && c.synced === snapshot && c.notifiedSnapshot === snapshot) return;
     if (c.synced !== snapshot) {
       await store.transaction(async () => { await store.saveBooking(c.booking); await syncCouponUse(store, c.booking); });
       c.synced = snapshot;
@@ -45,6 +54,8 @@ export function paymentService(store: Store, gateway: PaymentGateway, onChange: 
     await save(c);
     const cancellation = c.booking.payment?.cancellation;
     await onChange(c.booking, cancellation ? `cancel-${cancellation.status}` : c.booking.status === "no_show" ? "no_show" : "paid");
+    await save({ ...c, notifiedSnapshot: snapshot });
+    c.notifiedSnapshot = snapshot;
   }
   async function create(c: Checkout) {
     checkEnvironment(c);
@@ -163,7 +174,7 @@ export function paymentService(store: Store, gateway: PaymentGateway, onChange: 
     return c.booking;
   }
   async function reconcile(shopId: string) {
-    for (const c of (await store.list<Checkout>("checkout")).filter(c => c.shopId === shopId)) {
+    for (const c of await store.checkoutsToReconcile(shopId)) {
       try {
         if (c.phase === "capturing") await capture(c, async () => false);
         else if (c.phase === "captured") await sync(c);

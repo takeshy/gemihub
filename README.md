@@ -6,6 +6,8 @@
 
 A booking and shop management system for small independent businesses and salons. No technical configuration jargon required—talk through what kind of shop you want, circle an area on the screen with a pen to say "change this part," review the preview, and publish when you're ready.
 
+See the [Agent and Hybrid setup guide (Japanese)](docs/town.md) to run the town finder and offline map with the shared shop server.
+
 ## Screenshots
 
 **Point and ask:** Circle the part of the screen you want to change, tell AI what you want, and preview the result before applying.

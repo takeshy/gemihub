@@ -8,9 +8,10 @@ export type StorefrontFiles = {
   read(path: string): Promise<Buffer | undefined>;
   /** Deleting a missing object is not an error. */
   remove(path: string): Promise<void>;
+  removePrefix?(prefix: string): Promise<void>;
 };
 
-export function bucketStorefrontFiles(bucket = process.env.STOREFRONT_BUCKET): StorefrontFiles {
+export function bucketStorefrontFiles(bucket = process.env.STOREFRONT_BUCKET, immutable = true): StorefrontFiles {
   const storage = google.storage({ version: "v1", auth: new google.auth.GoogleAuth({ scopes: ["https://www.googleapis.com/auth/devstorage.read_write"] }) });
   const requiredBucket = () => {
     if (!bucket) throw new Error("STOREFRONT_BUCKET is required to publish storefront pages");
@@ -19,10 +20,10 @@ export function bucketStorefrontFiles(bucket = process.env.STOREFRONT_BUCKET): S
   return {
     async write(path, body, contentType) {
       try {
-        await storage.objects.insert({ bucket: requiredBucket(), name: path, ifGenerationMatch: "0", requestBody: { cacheControl: "private, no-store" }, media: { mimeType: contentType, body: Readable.from([typeof body === "string" ? Buffer.from(body) : body]) } });
+        await storage.objects.insert({ bucket: requiredBucket(), name: path, ...(immutable ? { ifGenerationMatch: "0" } : {}), requestBody: { cacheControl: "private, no-store" }, media: { mimeType: contentType, body: Readable.from([typeof body === "string" ? Buffer.from(body) : body]) } });
       } catch (error) {
         // Paths are content-addressed, so an existing object already holds these bytes.
-        if ((error as { code?: number }).code !== 412) throw error;
+        if (!immutable || (error as { code?: number }).code !== 412) throw error;
       }
     },
     async read(path) {
@@ -33,6 +34,14 @@ export function bucketStorefrontFiles(bucket = process.env.STOREFRONT_BUCKET): S
         if ((error as { code?: number }).code === 404) return undefined;
         throw error;
       }
+    },
+    async removePrefix(prefix) {
+      let pageToken: string | undefined;
+      do {
+        const { data } = await storage.objects.list({ bucket: requiredBucket(), prefix, pageToken, fields: "items(name),nextPageToken" });
+        for (const item of data.items || []) if (item.name) await this.remove(item.name);
+        pageToken = data.nextPageToken || undefined;
+      } while (pageToken);
     },
     async remove(path) {
       try { await storage.objects.delete({ bucket: requiredBucket(), object: path }); }
@@ -45,6 +54,9 @@ export function memoryStorefrontFiles(store: Store): StorefrontFiles {
   return {
     async write(path, body, contentType) { await store.put("storefrontFile", path, { data: Buffer.from(body).toString("base64"), contentType }); },
     async read(path) { const file = await store.get<{ data: string }>("storefrontFile", path); return file ? Buffer.from(file.data, "base64") : undefined; },
+    async removePrefix(prefix) {
+      for (const { id } of await store.entries("storefrontFile")) if (id.startsWith(prefix)) await this.remove(id);
+    },
     async remove(path) { await store.delete("storefrontFile", path); },
   };
 }

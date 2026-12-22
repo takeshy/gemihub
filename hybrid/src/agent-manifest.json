@@ -1,0 +1,87 @@
+{
+  "brand": "Town guide",
+  "networks": [
+    {
+      "name": "reservation_finder",
+      "front_man": "finder_front",
+      "hocon": "./reservation_finder.network.json",
+      "description": "Guide to local shops, events, public facilities, and restaurant reservations.",
+      "tags": [
+        "agentified-website",
+        "local-guide",
+        "published-documents",
+        "restaurant-reservation",
+        "multi-site"
+      ],
+      "sample_queries": [
+        "What are Robata Akari's opening hours?",
+        "Compare Robata Akari and Trattoria Sole.",
+        "Which restaurants have a table for two at 7 pm tonight?",
+        "What local events are coming up?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://openrouter.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://openrouter.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Calls registered shop agents only after visitor consent. Agent connectivity does not imply reservation support."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "reservation_finder",
+    "front_man": "finder_front",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#28594b"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "reservation_finder",
+        "front_man": "finder_front",
+        "aliases": [
+          "reservation_finder",
+          "finder_front"
+        ],
+        "url": "reservation_finder"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_finder_state",
+      "list_registered_shops",
+      "set_reservation_conditions",
+      "confirm_shop_inquiries",
+      "show_candidates",
+      "open_shop",
+      "open_shop_page",
+      "show_shop_introductions",
+      "search_chat_documents"
+    ]
+  }
+}

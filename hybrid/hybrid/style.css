@@ -1,0 +1,36 @@
+#agent-app .ns-llmbadge:not(.mock):not(.error){display:none}
+.hybrid-badge{display:inline-block;border:1px solid #b6c4ce;border-radius:999px;padding:.25rem .65rem;font-size:.75rem;font-weight:600;line-height:1.4;white-space:nowrap;background:#f4f6f8;color:#243746}
+.hybrid-badge[data-source="ON_DEVICE"]{background:#e5f4ea;color:#17582d;border-color:#8dc9a1}
+.hybrid-badge[data-source="IN_CLOUD"]{background:#eaf1ff;color:#193d83;border-color:#a5bbed}
+html[data-embedded="true"] #ai-settings-open.hybrid-settings-open{display:inline-flex!important}
+#ai-settings-open.hybrid-settings-open{display:inline-flex;align-items:center;padding:.45rem .8rem;border:1px solid #78988b;border-radius:8px;background:#eef6f0;color:#234e40;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
+#ai-settings-open.hybrid-settings-open[data-device="ready"]{border-color:#9fc5b0;background:#fff;color:#2c6e49;font-weight:600}
+#ai-settings-open.hybrid-settings-open:hover{background:#e1f0e6}
+.hybrid-demo-note{margin:.5rem 0;padding:.65rem 1rem;border:1px solid #d7dfd0;background:#f3f6ee;border-radius:8px;color:#374938;font-size:13px;line-height:1.5}
+.hybrid-controls{display:grid;gap:.8rem;margin-top:1rem}.hybrid-controls p{font-size:.9rem;line-height:1.6}.hybrid-controls button{padding:.6rem 1rem;justify-self:start}
+.ns-msg.bot[data-inference-source]:not(:has(.hybrid-telemetry-pill))::after{display:block;font-size:.7rem;opacity:.8;margin-top:.6rem}.ns-msg.bot[data-inference-source="ON_DEVICE"]:not(:has(.hybrid-telemetry-pill))::after{content:"On-device"}.ns-msg.bot[data-inference-source="IN_CLOUD"]:not(:has(.hybrid-telemetry-pill))::after{content:"Cloud"}
+.hybrid-telemetry-pill{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.25rem;margin-top:.55rem;padding:.2rem .55rem;border-radius:999px;border:1px solid #cbd2dc;background:#f4f6f8;color:#26303c;font:500 11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;max-width:100%;overflow-wrap:anywhere}
+.hybrid-telemetry-pill[data-source="ON_DEVICE"]{background:#e5f4ea;color:#17582d;border-color:#8dc9a1}
+.hybrid-telemetry-pill[data-source="IN_CLOUD"]{background:#eaf1ff;color:#193d83;border-color:#a5bbed}
+.ns-msgs:has(> .hybrid-faq-preview) > .ns-turn-status{display:none}
+.hybrid-quick-chips{display:flex;flex-wrap:wrap;gap:.4rem;padding:.45rem .65rem;border-top:1px solid #dde3ea;background:#f8fafc}
+.hybrid-chip{display:inline-flex;align-items:center;padding:.3rem .65rem;border-radius:999px;border:1px solid #b6c4ce;background:#fff;color:#1f2937;font:600 12px/1.3 inherit;cursor:pointer;transition:background .15s,border-color .15s}
+.hybrid-chip:hover{background:#eef4fb;border-color:#7ea1d4}
+.hybrid-chip[data-kind="local"]{border-color:#8dc9a1;color:#17582d;background:#f2faf5}
+.hybrid-chip[data-kind="local"]:hover{background:#e5f4ea}
+.hybrid-chip[data-kind="hybrid"]{border-color:#d8b88a;color:#7a4400;background:#fdf8f0}
+.hybrid-chip[data-kind="hybrid"]:hover{background:#faefd9}
+.hybrid-chip[data-kind="cloud"]{border-color:#a5bbed;color:#193d83;background:#f2f6ff}
+.hybrid-chip[data-kind="cloud"]:hover{background:#e4edff}
+.ns-inputbar .hybrid-dictation{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:44px;min-height:44px;padding:0;border:1px solid #78988b;border-radius:8px;background:#eef6f0;color:#234e40;cursor:pointer}
+.ns-inputbar .hybrid-dictation:hover{background:#e1f0e6}
+.ns-inputbar .hybrid-dictation[data-state="listening"]{background:#b42318;border-color:#b42318;color:#fff;animation:hybrid-dictation-pulse 1.4s ease-in-out infinite}
+.ns-inputbar .hybrid-dictation[data-state="polishing"]{opacity:.7}
+.hybrid-dictation-status{margin:.35rem 0 0;font-size:.875rem;color:#3d4a44}
+@keyframes hybrid-dictation-pulse{50%{box-shadow:0 0 0 4px rgba(180,35,24,.25)}}
+@media (prefers-reduced-motion:reduce){.ns-inputbar .hybrid-dictation[data-state="listening"]{animation:none}}
+.ns-inputbar .hybrid-dictation svg{width:22px;height:22px}
+.ns-inputbar:has(.hybrid-dictation) input,.ns-inputbar:has(.hybrid-dictation) textarea{flex-basis:140px}
+.ns-msg .hybrid-retry{margin-top:.5rem;padding:.35rem .8rem;border:1px solid #7ea1d4;border-radius:8px;background:#fff;color:#193d83;font:600 13px/1.3 inherit;cursor:pointer}
+.ns-msg .hybrid-retry:hover{background:#eef4fb}
+.ns-msg .hybrid-retry-note{margin:.5rem 0 0;font-size:.875rem;color:#7a4400}

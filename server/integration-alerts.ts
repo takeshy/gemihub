@@ -377,8 +377,9 @@ export function integrationAlerts(options: Options) {
     job?: IntegrationJob;
     /** Final failures are keyed per lost message instead of shared by the whole shop. */
     target?: string;
+    baseKey?: string;
   }) {
-    const shared = incidentBaseKey(input.shop.id, input.type, input.errorClass);
+    const shared = input.baseKey ?? incidentBaseKey(input.shop.id, input.type, input.errorClass);
     const baseKey = input.target ? `${shared}:${input.target}` : shared;
     return store.locked(`integration:${baseKey}`, async () => {
       const existing = (await openIncidents(input.shop))
@@ -388,6 +389,7 @@ export function integrationAlerts(options: Options) {
       if (existing) {
         const updated: IntegrationIncident = {
           ...existing,
+          errorClass: input.errorClass,
           lastFailureAt: at,
           failureCount: existing.failureCount + 1,
           affectedCount: existing.affectedCount + (input.job && jobLinked(input.job, existing.id) ? 0 : 1),
@@ -535,7 +537,7 @@ export function integrationAlerts(options: Options) {
   function matchesJob(incident: IntegrationIncident, job: IntegrationJob) {
     if (job.incidentId === incident.id || job.incidentIds?.includes(incident.id)) return true;
     if (job.lastErrorClass === incident.errorClass) return true;
-    return incident.errorClass === "auth";
+    return incident.errorClass === "auth" || incident.errorCode === "MAIL_NOT_CONFIGURED" || incident.errorCode === "STORAGE_NOT_CONFIGURED";
   }
 
   /** Reads only this shop's jobs: this runs after every delivered message. */
@@ -589,14 +591,20 @@ export function integrationAlerts(options: Options) {
    * A stopped job counts once per incident: it is linked to the incident it joined, and is counted
    * again only when that incident has recovered and the same failure recurs as a new generation.
    */
-  async function recordStop(shop: Shop, type: IntegrationType, errorCode: string, job?: IntegrationJob, mailKind = job?.mailKind) {
-    const baseKey = incidentBaseKey(shop.id, type, "auth");
-    if (job && (await openIncidents(shop)).some(incident => incident.baseKey === baseKey && jobLinked(job, incident.id))) return undefined;
+  async function recordStop(shop: Shop, type: IntegrationType, errorCode: string, job?: IntegrationJob, mailKind = job?.mailKind, errorClass: "auth" | "config" = "auth") {
+    const open = await openIncidents(shop);
+    // Reuse the old Google incident and its notification key when migrating a configuration stop.
+    const previous = errorClass === "config" && open.find(incident => incident.type === type &&
+      (incident.errorClass === "auth" && incident.errorCode === "GOOGLE_NOT_CONNECTED" ||
+       incident.errorClass === "config" && incident.errorCode === errorCode));
+    const baseKey = previous ? previous.baseKey : incidentBaseKey(shop.id, type, errorClass);
+    if (job && open.some(incident => incident.baseKey === baseKey && incident.errorCode === errorCode && incident.errorClass === errorClass && jobLinked(job, incident.id))) return undefined;
     const incident = await upsertIncident({
       shop,
       type,
-      errorClass: "auth",
+      errorClass,
       errorCode,
+      baseKey,
       ...(job ? { job } : {}),
       ...(mailKind ? { mailKind } : {}),
       ...(job?.bookingId ? { bookingId: job.bookingId } : {}),
@@ -606,10 +614,11 @@ export function integrationAlerts(options: Options) {
     return notifyOpened(incident);
   }
 
-  /** Without a Google connection `enqueue` discards the message, so each call is one more lost message. */
+  /** Report the deployment setting that prevents the worker from running. */
   async function recordBlocked(input: { shop: Shop; type: IntegrationType; mailKind?: string; job?: IntegrationJob }) {
     if (input.shop.judge) return;
-    return recordStop(input.shop, input.type, "GOOGLE_NOT_CONNECTED", input.job, input.mailKind);
+    const code = input.type === "mail" ? "MAIL_NOT_CONFIGURED" : "STORAGE_NOT_CONFIGURED";
+    return recordStop(input.shop, input.type, code, input.job, input.mailKind, "config");
   }
 
   async function recordAuthStop(shop: Shop, job: IntegrationJob, code: string) {
@@ -642,7 +651,7 @@ export function integrationAlerts(options: Options) {
    * deleted meanwhile is gone, so a stale copy can neither be written back (and mailed again) nor
    * reopen an incident that its success just resolved.
    */
-  async function sweepShop(shop: Shop, options: { hasToken: boolean; lock?: JobLock }) {
+  async function sweepShop(shop: Shop, options: { ready: Record<IntegrationType, boolean>; lock?: JobLock }) {
     const lock: JobLock = options.lock || ((_type, fn) => fn());
     const queued = await shopJobs(shop);
     for (const type of ["mail", "drive"] as const) {
@@ -651,7 +660,7 @@ export function integrationAlerts(options: Options) {
         // Post pages deliberately wait for an in-flight publish/restore; that wait is not a stalled sync.
         if (type === "drive" && (await store.shop(shop.id))?.publishingPlanId) return;
         const jobs = (await shopJobs(shop)).filter(job => jobType(job) === type);
-        for (const job of jobs) await sweepJob(shop, job, options.hasToken);
+        for (const job of jobs) await sweepJob(shop, job, options.ready[type]);
       });
     }
     const at = now();
@@ -662,6 +671,10 @@ export function integrationAlerts(options: Options) {
           await store.delete("integrationIncident", incident.id);
         continue;
       }
+      if (incident.errorCode === "GOOGLE_NOT_CONNECTED" && options.ready[incident.type]) {
+        await closeIncident(incident, "succeeded", false);
+        continue;
+      }
       // The owner has seen a lost message long enough; it ends quietly instead of staying on the dashboard.
       if (incident.errorClass === "final" && at - Date.parse(incident.lastFailureAt) >= config().finalAlertDays * 86400000)
         await closeIncident(incident, "expired", false);
@@ -669,10 +682,10 @@ export function integrationAlerts(options: Options) {
     }
   }
 
-  async function sweepJob(shop: Shop, job: IntegrationJob, hasToken: boolean) {
+  async function sweepJob(shop: Shop, job: IntegrationJob, ready: boolean) {
     const type = jobType(job);
-    if (!shop.google || !hasToken) {
-      const incident = shop.google ? await recordAuthStop(shop, job, "TOKEN_MISSING") : await recordBlocked({ shop, type, job });
+    if (!ready) {
+      const incident = type === "mail" && shop.google && !shop.storage ? await recordAuthStop(shop, job, "TOKEN_MISSING") : await recordBlocked({ shop, type, job });
       if (incident) await store.put("job", job.id, { ...job, incidentId: incident.id, incidentIds: [...new Set([...(job.incidentIds || []), incident.id])] });
       return;
     }

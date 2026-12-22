@@ -147,7 +147,7 @@ export function restoreDesign(current: ShopConfig, design: PublishedDesign, targ
 }
 export const isDesignArtifact = (path: string) => /^web\/(?:index\.html|data\.js|shop\.json|mock\.json|(?:pages|parts)\/[^/]+\.(?:html|json))$/.test(path);
 const requiredPaths = ["web/index.html", "web/data.js", "web/shop.json", "web/mock.json"];
-function validateSnapshot(value: DesignSnapshot): DesignSnapshot {
+export function validateSnapshot(value: DesignSnapshot): DesignSnapshot {
   if (!requiredPaths.every(path => path in value.files) || Object.entries(value.files).some(([path, text]) => !isDesignArtifact(path) || typeof text !== "string"))
     throw new Error(tr("版の公開ファイルが揃っていません"));
   return { design: designSchema.parse(value.design), files: value.files };

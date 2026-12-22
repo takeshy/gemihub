@@ -34,7 +34,7 @@ export function shopSystem(input: ShopConfig) {
         tr("空き通知 → 希望の日時に空きやお得な空き枠が出たら、登録したお客様へメール"),
         tr("来店前 → お客様へ予約日時と確認・キャンセル用リンクをメール。原則24時間前、未決済予約はキャンセル期限の1時間前がそれより早ければその時点。直前予約は対象外。"),
         tr("ページ・設定・spec.md・history.md・仕組み図 → 店主の Google ドライブ"),
-        tr("お客様メモの画像・添付 → 店主のDriveに非公開保存。メニュー画像は公開中の有効なメニューからだけ配信。"),
+        tr("お客様メモの画像・添付 → Cloud Storageに非公開保存。メニュー画像は公開中の有効なメニューからだけ配信。"),
         tr("運営画面 → 店主と参加済みメンバー。設定・公開・データの書き出しは店主のみ。"),
         tr("予約・お客様・メニュー等は専用の管理画面で編集。JSON・CSVは「公開の設定」から書き出し。"),
         tr("キャンセル・無断キャンセル → 行を消さず状態を変更して記録。"),
@@ -73,7 +73,7 @@ export function systemSvg(config: ShopConfig, detailed = true) {
     node(325, 666, 250, tr("Google ドライブ"), tr("画像・添付・ページ・仕様と履歴")),
     node(618, 666, 250, tr("メール通知"), tr("予約確定・取消 → お客様と店主")),
     arrow("M440 606 V632 H157 V660"), arrow("M450 606 V660"), arrow("M460 606 V632 H743 V660"),
-    `<text x="450" y="782" text-anchor="middle" font-size="15">${escape(tr("記録はFirestore、画像・添付はDriveへ。JSON・CSVで書き出せます。"))}</text>`,
+    `<text x="450" y="782" text-anchor="middle" font-size="15">${escape(tr("記録はFirestore、画像・添付はCloud Storageへ。ZIP・JSON・CSVで書き出せます。"))}</text>`,
   ].join("");
   let y = 820;
   const content = (detailed ? model.sections : []).map(section => {

@@ -1,7 +1,8 @@
+import geminiModels from "../shared/gemini-models.json" with { type: "json" };
 import { tr } from "../shared/i18n.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { vertexClient, vertexProject } from "./vertex.ts";
-import { Modality, type Content, type GenerateContentResponse, type Part } from "@google/genai";
+import { vertexClient as adcClient, vertexProject } from "./vertex.ts";
+import { GoogleGenAI, Modality, ThinkingLevel, type Content, type GenerateContentResponse, type Part } from "@google/genai";
 import OpenAI, { toFile } from "openai";
 import { observedAiCall } from "./ai-diagnostics.ts";
 
@@ -96,8 +97,8 @@ export function openAiStatus() {
 export function vertexStatus() {
   const liveModel = process.env.VERTEX_LIVE_MODEL || "";
   return {
-    project: !!vertexProject(), model: process.env.VERTEX_MODEL || "",
-    designModel: process.env.VERTEX_DESIGN_MODEL || "", reviewModel: process.env.VERTEX_REVIEW_MODEL || "",
+    project: !!vertexProject(), apiKey: !!process.env.GEMINI_API_KEY && process.env.GOOGLE_AI_AUTH !== "vertex", model: googleTextModel(),
+    designModel: process.env.GEMINI_DESIGN_MODEL || process.env.VERTEX_DESIGN_MODEL || "", reviewModel: process.env.VERTEX_REVIEW_MODEL || "",
     imageModel: process.env.GEMINI_IMAGE_MODEL || "gemini-nano-banana-3",
     liveModel, phoneModel: process.env.PHONE_LIVE_MODEL || liveModel,
   };
@@ -106,9 +107,19 @@ export function vertexStatus() {
 export function providerReady(provider: AiProvider) {
   if (provider === "openai") { const s = openAiStatus(); return s.key && !!s.model && !!s.imageModel; }
   const s = vertexStatus();
-  return s.project && !!s.model;
+  return (s.apiKey || s.project) && !!s.model;
 }
 
+function googleTextModel() { return process.env.GEMINI_MODEL || process.env.VERTEX_MODEL || (process.env.GEMINI_API_KEY ? geminiModels.text : ""); }
+function googleThinking() { return { thinkingLevel: ({ low: ThinkingLevel.LOW, medium: ThinkingLevel.MEDIUM, high: ThinkingLevel.HIGH } as Record<string, ThinkingLevel>)[process.env.GEMINI_THINKING_LEVEL || "low"] || ThinkingLevel.LOW }; }
+let vertexOverride: Pick<GoogleGenAI, "models"> | undefined;
+/** Tests replace the Vertex AI client; production always builds a real one. */
+export function setVertexClient(client: Pick<GoogleGenAI, "models"> | undefined) { vertexOverride = client; }
+function vertexClient(location = process.env.GOOGLE_CLOUD_LOCATION || "global") {
+  if (vertexOverride) return vertexOverride;
+  if (process.env.GEMINI_API_KEY && process.env.GOOGLE_AI_AUTH !== "vertex") return new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  return adcClient(location);
+}
 let openAiClient: OpenAI | undefined;
 let openAiKey = "";
 function openai() {
@@ -123,7 +134,7 @@ export function setOpenAiClient(client: OpenAI | undefined) { openAiClient = cli
 /** Fail early, with the caller's own message, when the selected provider is not configured. */
 export async function requireText(message: string) {
   const provider = await currentProvider();
-  if (provider === "vertex" && (!vertexProject() || !process.env.VERTEX_MODEL)) throw unavailable(message);
+  if (provider === "vertex" && !providerReady("vertex")) throw unavailable(message);
   if (provider === "openai" && (!process.env.OPENAI_API_KEY || !process.env.OPENAI_MODEL)) throw unavailable(message);
   return provider;
 }
@@ -165,12 +176,13 @@ export function toOpenAiInput(contents: Content[]): OpenAiInput[] {
 export type AiPurpose = "review" | "design";
 /** Each purpose may name its own model; an unset one uses the provider's normal text model. */
 function textModel(provider: AiProvider, purpose?: AiPurpose) {
+  if (provider === "vertex") return purpose && (process.env[`GEMINI_${purpose.toUpperCase()}_MODEL`] || process.env[`VERTEX_${purpose.toUpperCase()}_MODEL`]) || googleTextModel();
   const prefix = provider === "openai" ? "OPENAI" : "VERTEX";
   return purpose && process.env[`${prefix}_${purpose.toUpperCase()}_MODEL`] || process.env[`${prefix}_MODEL`]!;
 }
 
 /** Generates JSON text matching the schema. Callers keep validating with zod. */
-export async function generateJson(input: { system: string; contents: Content[]; schema: Record<string, unknown>; location?: string; unavailableMessage?: string; purpose?: AiPurpose; diagnosticStage?: "identify"; timeoutMs?: number }): Promise<string> {
+export async function generateJson(input: { system: string; contents: Content[]; schema: Record<string, unknown>; location?: string; unavailableMessage?: string; purpose?: AiPurpose; diagnosticStage?: "identify" | "interview"; timeoutMs?: number }): Promise<string> {
   const provider = await requireText(input.unavailableMessage || tr("AI の接続がまだ設定されていません"));
   await beforeModelCall();
   const operation = aiDeadline.getStore();
@@ -184,10 +196,20 @@ export async function generateJson(input: { system: string; contents: Content[];
       }, signal ? { signal, maxRetries: 0 } : undefined));
       return response.output_text || "{}";
     }
-    const response = await withDeadline(input.timeoutMs, signal => vertexClient(input.location).models.generateContent({
+    const request = (signal?: AbortSignal) => ({
       model: textModel("vertex", input.purpose), contents: input.contents,
-      config: { responseMimeType: "application/json", responseJsonSchema: input.schema, systemInstruction: input.system, ...(signal ? { abortSignal: signal } : {}) },
-    }));
+      config: { responseMimeType: "application/json", responseJsonSchema: input.schema, systemInstruction: input.system, thinkingConfig: googleThinking(), ...(signal ? { abortSignal: signal } : {}) },
+    });
+    if (input.purpose === "design") {
+      // Whole HTML/CSS designs can take longer than the HTTP client's five-minute wait for response
+      // headers. Streaming starts the response at once and keeps data arriving until the JSON is complete.
+      return await withDeadline(input.timeoutMs, async signal => {
+        let text = "";
+        for await (const chunk of await vertexClient(input.location).models.generateContentStream(request(signal))) text += chunk.text || "";
+        return text || "{}";
+      });
+    }
+    const response = await withDeadline(input.timeoutMs, signal => vertexClient(input.location).models.generateContent(request(signal)));
     return response.text || "{}";
   });
 }
@@ -213,8 +235,8 @@ export async function generateWithTools(input: { system: string; contents: Conte
     return { functionCalls, text: response.output_text || "", candidates: [{ content: { role: "model", parts } }] } as ToolResponse;
   }
   return withDeadline(input.timeoutMs, signal => vertexClient().models.generateContent({
-    model: process.env.VERTEX_MODEL!, contents: input.contents,
-    config: { systemInstruction: input.system, tools: [{ functionDeclarations: input.tools }], ...(signal ? { abortSignal: signal } : {}) },
+    model: googleTextModel(), contents: input.contents,
+    config: { systemInstruction: input.system, tools: [{ functionDeclarations: input.tools }], thinkingConfig: googleThinking(), ...(signal ? { abortSignal: signal } : {}) },
   }));
 }
 
@@ -233,9 +255,10 @@ export async function generateImageData(input: { prompt: string; aspectRatio: st
     const data = response.data?.[0]?.b64_json;
     return data ? { mimeType: "image/jpeg", data, model: status.imageModel } : undefined;
   }
-  if (!vertexProject()) throw unavailable(tr("AI画像生成にはサーバーの Vertex AI 接続設定が必要です。"));
+  const status = vertexStatus();
+  if (!status.apiKey && !status.project) throw unavailable(tr("AI画像生成にはサーバーの Gemini API キーまたは Vertex AI の接続設定が必要です。"));
   await beforeModelCall();
-  const model = vertexStatus().imageModel;
+  const model = status.imageModel;
   const response = await vertexClient(process.env.VERTEX_IMAGE_LOCATION || process.env.GOOGLE_CLOUD_LOCATION || "global").models.generateContent({
     model, contents: [{ role: "user", parts: [{ text: input.prompt }, ...(input.reference ? [{ inlineData: input.reference }] : [])] }],
     config: { responseModalities: [Modality.TEXT, Modality.IMAGE], imageConfig: { aspectRatio: input.aspectRatio }, httpOptions: { timeout: 180000 } },
@@ -255,7 +278,7 @@ export async function testProvider(provider: AiProvider) {
     const response = await openai().responses.create({ model: process.env.OPENAI_MODEL!, input: toOpenAiInput(contents), text: { format: { type: "json_schema", name: "result", schema, strict: false } } });
     text = response.output_text || "";
   } else {
-    const response = await vertexClient().models.generateContent({ model: process.env.VERTEX_MODEL!, contents, config: { responseMimeType: "application/json", responseJsonSchema: schema } });
+    const response = await vertexClient().models.generateContent({ model: googleTextModel(), contents, config: { responseMimeType: "application/json", responseJsonSchema: schema, thinkingConfig: googleThinking() } });
     text = response.text || "";
   }
   return { ok: JSON.parse(text || "{}").ok === true, milliseconds: Date.now() - started };

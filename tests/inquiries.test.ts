@@ -93,7 +93,7 @@ test("inquiry responses and status are independent, scoped to operators, durable
   const shop = await store.createShop("owner@example.com");
   shop.published = structuredClone(sample);
   // No credentials: replies queue mail locally without contacting Google.
-  shop.google = {
+  shop.storage = { provider: "gcs",
     folderId: "folder",
     specId: "spec",
     historyId: "history",
@@ -294,7 +294,7 @@ test("an accepted inquiry reply sends its queued email before removing the mail 
   const store = new Store(":memory:");
   const shop = await store.createShop("owner@example.com");
   shop.published = structuredClone(sample);
-  shop.google = {
+  shop.storage = { provider: "gcs",
     folderId: "folder",
     specId: "spec",
     historyId: "history",
@@ -368,7 +368,7 @@ test("manual inquiries keep phone, customer and internal history, scoped retries
   process.env.DEMO_MODE = "true";
   const store = new Store(":memory:");
   const shop = await store.createShop("support-owner@example.com");
-  shop.published = structuredClone(sample); shop.google = { folderId: "folder", specId: "spec", historyId: "history" }; await store.saveShop(shop);
+  shop.published = structuredClone(sample); shop.storage = { provider: "gcs", folderId: "folder", specId: "spec", historyId: "history" }; await store.saveShop(shop);
   const other = await store.createShop("other-support@example.com");
   for (const [id, email, role] of [["owner", shop.owner, "owner"], ["staff", "support-staff@example.com", "customer"], ["customer", question.email, "customer"], ["other", other.owner, "owner"], ["revoked", "revoked@example.com", "customer"]] as const) {
     await store.put("session", digest(id), { user: { email, name: id, role, shopId: role === "customer" ? shop.id : undefined }, expires: Date.now() + 600000 });
@@ -476,9 +476,9 @@ async function startReplyApp(t: TestContext, owner: string, connected = true) {
   const store = new Store(":memory:");
   const shop = await store.createShop(owner);
   shop.published = structuredClone(sample);
-  if (connected) shop.google = { folderId: "folder", specId: "spec", historyId: "history" };
+  if (connected) shop.storage = { provider: "gcs", folderId: "folder", specId: "spec", historyId: "history" };
   await store.saveShop(shop);
-  await store.put("user", shop.owner, { email: shop.owner, name: "Owner", role: "owner", refreshToken: encrypt("test-refresh-token") });
+  await store.put("user", shop.owner, { email: shop.owner, name: "Owner", role: "owner", ...(connected ? { refreshToken: encrypt("test-refresh-token") } : {}) });
   await store.put("session", digest("owner"), { user: { email: shop.owner, name: "Owner", role: "owner" }, expires: Date.now() + 600000 });
   await store.put("inquiry", question.id, { ...question, shopId: shop.id, createdBy: shop.owner });
   const sent: string[] = [];
@@ -790,12 +790,12 @@ test("a permanently failing reply stops retrying and is shown as undelivered", a
   assert.equal(inquiryReplyState(rows[0]), "failed");
 });
 
-test("a shop without Google reports a demo reply instead of leaving it queued forever", async t => {
+test("a shop without a Gmail sender retains its reply until the service is configured", async t => {
   const { store, sent, post, entries } = await startReplyApp(t, "offline-owner@example.com", false);
   assert.equal(await post("reply", emailReply()), 200);
-  assert.equal((await store.list("job")).length, 0);
+  assert.equal((await store.list("job")).length, 1);
   assert.equal(sent.length, 0);
-  assert.equal((await entries())[0].delivery, "simulated");
+  assert.equal((await entries())[0].delivery, "queued");
 });
 
 test("only the first reply scans history to preserve a legacy reply", async t => {
@@ -836,6 +836,24 @@ async function startPublicInquiryApp(t: TestContext, owner: string) {
   return { ...app, url, headers, submit, form };
 }
 
+test("a shop without booking accepts guest inquiries once and sends the notification to the shop", async t => {
+  const { shop, store, url, origin, sent, form } = await startPublicInquiryApp(t, "guest-inquiry-owner@example.com");
+  const send = (data: unknown) => fetch(url, { method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(data) });
+  const input = form({ email: " Guest@Example.com " });
+  assert.equal((await send(input)).status, 401);
+  shop.published = { ...shop.published!, industry: "other", reservationsEnabled: false };
+  await store.saveShop(shop);
+  assert.equal((await send(form({ email: "invalid" }))).status, 400);
+  const accepted = await send(input);
+  assert.equal(accepted.status, 200);
+  const result = await accepted.json();
+  assert.deepEqual(await (await send(input)).json(), result);
+  assert.equal((await store.get<Inquiry>("inquiry", result.id))?.email, "guest@example.com");
+  assert.equal(await store.get("customer", `${shop.id}:guest@example.com`), undefined);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].includes(`To: ${shop.published.notificationEmail}`));
+});
+
 test("a slow public upload does not hold the shop lock", async t => {
   const { url, headers, post } = await startPublicInquiryApp(t, "slow-upload-owner@example.com");
   const slow = request(url, { method: "POST", headers: { ...headers, "Content-Length": "1000" } });
@@ -856,12 +874,12 @@ test("public attachments cannot use Google native document types", async t => {
 });
 
 test("a receipt whose attachment was removed stops retrying", async t => {
-  const { store, submit, form, mail } = await startPublicInquiryApp(t, "missing-file-owner@example.com");
+  const { store, shop, submit, form, mail } = await startPublicInquiryApp(t, "missing-file-owner@example.com");
   mail.fail = true;
   assert.equal(await submit(form({ files: [inquiryFile()] })), 200);
   const jobs = await store.list<{ attachments: { id: string }[] }>("job");
   assert.ok(jobs.length >= 1);
-  await store.delete("demoCustomerFile", jobs[0].attachments[0].id);
+  await store.delete("storefrontFile", `shop-files/${shop.id}/${jobs[0].attachments[0].id}`);
   mail.fail = false;
   assert.equal(await submit(form()), 200);
   assert.equal((await store.list<{ attachments?: unknown[] }>("job")).filter(job => job.attachments?.length).length, 0);
@@ -876,8 +894,8 @@ test("same-size modified public attachments fail downloads and stop all receipt 
   const attachment = inquiry.attachments![0];
   const original = Buffer.from(upload.data, "base64"), changed = Buffer.alloc(original.length, 0x78);
   assert.notDeepEqual(changed, original);
-  const file = await store.get<{ name: string; mimeType: string; data: string; shopId: string }>("demoCustomerFile", attachment.id);
-  await store.put("demoCustomerFile", attachment.id, { ...file, data: changed.toString("base64") });
+  const file = await store.get<{ name: string; mimeType: string; data: string; shopId: string }>("storefrontFile", `shop-files/${shop.id}/${attachment.id}`);
+  await store.put("storefrontFile", `shop-files/${shop.id}/${attachment.id}`, { ...file, data: changed.toString("base64") });
   const download = await fetch(`${origin}/api/shops/${shop.id}/inquiries/${inquiry.id}/files/${attachment.id}`, { headers: { Cookie: "gemihub_session=owner" } });
   assert.equal(download.status, 409);
   mail.fail = false;
@@ -896,8 +914,8 @@ test("a queued reply with same-size modified bytes becomes failed without sendin
   assert.equal(await post("reply", input), 200);
   const [entry] = await entries(), attachment = entry.attachments![0];
   assert.equal(entry.delivery, "retrying");
-  const file = await store.get<{ name: string; mimeType: string; data: string; shopId: string }>("demoCustomerFile", attachment.id);
-  await store.put("demoCustomerFile", attachment.id, { ...file, data: Buffer.alloc(attachment.size, 0x78).toString("base64") });
+  const file = await store.get<{ name: string; mimeType: string; data: string; shopId: string }>("storefrontFile", `shop-files/${shop.id}/${attachment.id}`);
+  await store.put("storefrontFile", `shop-files/${shop.id}/${attachment.id}`, { ...file, data: Buffer.alloc(attachment.size, 0x78).toString("base64") });
   mail.fail = false;
   assert.equal(await post("reply", input), 200);
   assert.equal((await entries())[0].delivery, "failed");

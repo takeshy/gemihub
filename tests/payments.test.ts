@@ -137,6 +137,24 @@ test("pending capture holds slot until completion; pending refund is polled and 
   assert.equal((await store.bookings(shop.id))[0].payment!.cancellation!.status, "completed");
 });
 
+test("reconciliation retries a failed notification and leaves a settled checkout untouched", async t => {
+  const { store, shop, booking } = await setup();
+  t.after(() => store.close());
+  const f = fakePayPal();
+  let attempts = 0;
+  const service = paymentService(store, f.gateway, async () => { if (++attempts === 1) throw new Error("notification unavailable"); });
+  const checkout = await service.begin(booking, defaultRefundTiers, "https://s.invalid", "https://s.invalid");
+  f.orders.get(checkout.orderId!)!.status = "APPROVED";
+  await assert.rejects(service.capture(checkout, async () => true), /notification unavailable/);
+  await service.reconcile(shop.id);
+  assert.equal(attempts, 2);
+  const writes = t.mock.method(store, "put");
+  await service.reconcile(shop.id);
+  assert.equal(writes.mock.callCount(), 0);
+  assert.equal(attempts, 2);
+  assert.equal(f.calls.capture, 1);
+});
+
 test("expired/unavailable slots never charge; mismatched amount and old ambiguous capture require review", async () => {
   const { store, shop, booking } = await setup(); const f = fakePayPal(); const service = paymentService(store, f.gateway);
   const c = await service.begin(booking, defaultRefundTiers, "https://s.invalid", "https://s.invalid");

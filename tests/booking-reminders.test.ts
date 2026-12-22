@@ -38,7 +38,7 @@ test("queue selects confirmed due bookings, catches up, deduplicates concurrent 
   try {
     const shop = await store.createShop("owner@example.com");
     shop.published = structuredClone(sample);
-    shop.google = { folderId: "folder", specId: "spec", historyId: "history" };
+    shop.storage = { provider: "gcs", folderId: "folder", specId: "spec", historyId: "history" };
     await store.saveShop(shop);
     const now = Date.parse("2026-11-06T01:00:00Z");
     const due = booking(shop.id, "due", now + 25 * hour);
@@ -261,4 +261,25 @@ test("failing to queue alerts and reminders does not hold back mail already wait
   for (let i = 0; i < 300 && !sent.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(sent.length, 1);
   assert.ok(logged.mock.callCount() >= 2);
+});
+
+
+test("restaurant guest reminders use the supplied email and never link to member login", async () => {
+  const store = new Store(":memory:");
+  try {
+    const shop = await store.createShop("owner@example.com");
+    const { restaurantDemoShops } = await import("../scripts/seed-restaurant-demo.ts");
+    shop.published = restaurantDemoShops("2030-01-11")[0].config;
+    shop.google = { folderId: "folder", specId: "spec", historyId: "history" };
+    const now = Date.parse("2030-01-07T00:00:00Z");
+    const email = { ...booking(shop.id, "email", now + 25 * hour), customer: "guest@example.com", contact: { email: "guest@example.com" }, partySize: 2 };
+    const phone = { ...booking(shop.id, "phone", now + 25 * hour), customer: "tel:+819012345678", contact: { phone: "09012345678" }, partySize: 2 };
+    await store.saveBooking(email); await store.saveBooking(phone);
+    const mails: { to: string; body: string }[] = [];
+    await queueBookingReminders(store, shop, async (_id, mail) => { mails.push(mail); }, now);
+    assert.equal(mails.length, 1);
+    assert.equal(mails[0].to, "guest@example.com");
+    assert.doesNotMatch(mails[0].body, /マイページ|ログイン|pane=mine|sign in/i);
+    assert.match(mails[0].body, /restaurant directly/);
+  } finally { await store.close(); }
 });

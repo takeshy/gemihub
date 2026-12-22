@@ -1,0 +1,24 @@
+@import "../site/assistant.css";
+@import "../site/style.css";
+@import "maplibre-gl/dist/maplibre-gl.css";
+.saved-status { position:sticky; z-index:5; top:0; display:flex; flex-wrap:wrap; justify-content:center; align-items:baseline; gap:.2rem .85rem; padding:.35rem 1rem; color:var(--ink); background:var(--paper); border-bottom:1px solid var(--line); font-size:.8rem; }
+#notice:empty, #back-status:empty, #extent:empty { display:none; }
+#back-status { flex-basis:100%; text-align:center; }
+.site-header { flex-wrap:wrap; gap:.75rem; }
+.site-header nav { flex-wrap:wrap; align-items:center; }
+.site-header #online { text-decoration:underline; }
+#agent-app .ns-chat { display:flex; flex-direction:column; border:1px solid var(--ns-border); border-radius:10px; overflow:hidden; }
+#agent-app .ns-chat[hidden] { display:none; }
+.ns-msgs { display:flex; flex-direction:column; align-items:flex-start; gap:10px; min-height:7rem; padding:12px; }
+.ns-msg { max-width:90%; margin:0; padding:.5rem .75rem; border-radius:10px; white-space:pre-line; overflow-wrap:anywhere; background:var(--ns-msgbg); }
+.ns-msg.user { align-self:flex-end; background:var(--ns-primary); color:#fff; }
+.saved-compose { display:flex; gap:8px; padding:10px; border-top:1px solid var(--ns-border); }
+.saved-compose input { flex:1; min-width:0; }
+.saved-compose button { padding:.5rem 1rem; border:0; border-radius:8px; background:var(--ns-primary); color:white; font-weight:600; }
+#map { height:clamp(17rem,44vh,32rem); background:#dbded7; border-radius:.65rem; overflow:hidden; }
+.map-frame { position:relative; }
+.caption { position:absolute; bottom:0; left:0; padding:.1rem .5rem; background:#fffffff2; font-size:.78rem; }
+#shop-list details { scroll-margin-top:5rem; }
+#shop-list summary { cursor:pointer; font-weight:600; color:var(--accent); }
+.hours { white-space:pre-line; }
+#shop-list details button { margin-right:.5rem; }

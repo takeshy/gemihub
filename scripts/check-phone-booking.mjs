@@ -16,14 +16,15 @@ const tiers=[{hoursBefore:0,percent:0}];
 const server=createApp(store,undefined,undefined,undefined,gateway);await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const origin=`http://127.0.0.1:${server.address().port}`;process.env.APP_ORIGIN=origin;
 await mkdir('tmp/phone-booking',{recursive:true});
-const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM||'/usr/bin/chromium-browser',args:['--no-sandbox']});let active;
+const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM,args:['--no-sandbox']});let active;
 try{
 for(const language of ['ja','en'])for(const width of [1280,390]){
  const label=text=>language==='en'?english[text]||text:text;
  const shop=await store.createShop(`owner-${randomUUID()}@example.com`),config=structuredClone(sample);
  config.staff=[];config.ownerBooking=true;config.hours={...config.hours,start:'00:00',end:'23:45',closedWeekdays:[]};config.rules.sameDay=true;config.rules.leadMinutes=0;config.rules.interval=15;config.rules.payment={enabled:true,refundTiers:tiers};
+ config.menus[0].name='電話で受け付けるメニュー・長い名前でも画面内で選択できることを確認するテストメニュー';
  shop.published=config;shop.publication='public';await store.saveShop(shop);
- const token=randomUUID(),alice=randomUUID(),aliceEmail=`alice-${randomUUID()}@example.com`;await store.put('session',digest(token),{user:{email:shop.owner,name:'Owner',role:'owner',shopId:shop.id},expires:Date.now()+600000});
+ const token=randomUUID(),alice=randomUUID(),aliceEmail=`alice-${randomUUID()}@example.com`;await store.put('session',digest(token),{user:{email:shop.owner,name:'Owner',role:'owner',shopId:shop.id,proxyShopId:shop.id},expires:Date.now()+600000});
  await store.put('session',digest(alice),{user:{email:aliceEmail,name:'Alice',role:'customer',shopId:shop.id},expires:Date.now()+600000});await store.put('customer',`${shop.id}:${aliceEmail}`,{shopId:shop.id,email:aliceEmail,name:'Alice',birthDate:'1990-11-01',gender:'female'});
  const context=await browser.newContext({viewport:{width,height:1000},locale:language==='ja'?'ja-JP':'en-US'});await context.addCookies([{name:'gemihub_session',value:token,url:origin}]);
  const page=await context.newPage();active=page;const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',dialog=>dialog.accept());

@@ -24,7 +24,7 @@ assert.deepEqual(missing,[],'Missing English translations');
 console.log(`Checked ${Object.keys(english).length} translations, placeholders, and ${used} source references.`);
 // Find untranslated source copy too, rather than checking only existing tr calls.
 const raw=[];
-const sourceConstants=new Set(['initialFeatureQuestion','additionalPagesQuestion','finalDetailsQuestion','shopNameQuestion','logoQuestion','logoUploadQuestion','adaptiveQuestionInstruction','requestImageInstruction']);
+const sourceConstants=new Set(['otherFeatureQuestion','otherReservationChoiceQuestion','restaurantFeatureQuestion','reservationChoiceQuestion','initialFeatureQuestion','additionalPagesQuestion','finalDetailsQuestion','shopNameQuestion','logoQuestion','logoUploadQuestion','adaptiveQuestionInstruction','requestImageInstruction']);
 for(const file of files.filter(file=>!file.endsWith('.stories.tsx'))){
  const text=fs.readFileSync(file,'utf8'),source=ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true);
  function visit(n){
@@ -41,7 +41,10 @@ for(const file of files.filter(file=>!file.endsWith('.stories.tsx'))){
    let stopWords=false;
    if(file==='server/chat-context.ts'){let p=n.parent;while(p){if(ts.isVariableDeclaration(p)&&p.name.getText(source)==='ignored')stopWords=true;p=p.parent;}}
    if(constant)assert.ok(value in english,`Missing constant translation: ${file}`);
-   if(!translated&&!name&&!constant&&!dictation&&!switcher&&!stopWords)raw.push(`${file}:${source.getLineAndCharacterOfPosition(n.pos).line+1}: ${value.slice(0,100)}`);
+   // Decisions receives a fixed classification prompt in Japanese, independent of the UI locale.
+   const classifierPrompt=file==='server/finder-routing.ts'&&ts.isPropertyAssignment(parent)&&
+    (parent.name.getText(source)==='instructions'||(ts.isPropertyAssignment(parent.parent.parent)&&parent.parent.parent.name.getText(source)==='criteria'));
+   if(!classifierPrompt&&!translated&&!name&&!constant&&!dictation&&!switcher&&!stopWords)raw.push(`${file}:${source.getLineAndCharacterOfPosition(n.pos).line+1}: ${value.slice(0,100)}`);
   }
   ts.forEachChild(n,visit);
  }

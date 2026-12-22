@@ -13,7 +13,121 @@ import type { StorefrontFiles } from "../server/storefront-files.ts";
 import type { Post } from "../server/post-domain.ts";
 import { imageUses, managedImageIds } from "../server/image-references.ts";
 
+import { standardTheme } from "../shared/theme-editing.ts";
+import { restaurantDemoShops } from "../scripts/seed-restaurant-demo.ts";
+
 process.env.DEMO_MODE = "true";
+
+test("a retail storefront without reservations keeps its about page, products and inquiry link", () => {
+  const published = shopSchema.parse({
+    ...structuredClone(sample), industry: "other", reservationsEnabled: false, menus: [], staff: [],
+    catalogProducts: [{ id: "notebook", name: "Grid Notebook", price: 500, active: true }],
+  });
+  const shop = { id: "retail", slug: "retail", owner: "owner@example.com", published, draft: null, revision: 1, history: [] };
+  const shell = { html: '<html><head></head><body><div id="root"></div></body></html>', css: "" };
+  const { pages } = buildStorefront(shop, [], "https://app.example.com", shell);
+  for (const hosted of [false, true]) {
+    const home = hosted ? "/" : "/s/retail";
+    const html = pages[storefrontFile("", hosted, "en")];
+    assert.ok(html.includes(`href="${home}?lang=en">About the shop</a>`));
+    assert.ok(html.includes(`href="${home}?pane=contact&amp;lang=en">Inquiries</a>`));
+    assert.match(html, /class="panel about"/);
+    assert.match(html, /Grid Notebook/);
+    assert.doesNotMatch(html, /pane=(?:reserve|mine)|<h3>Staff<\/h3>/);
+  }
+});
+
+test("only Hybrid uses the sample café template and lists its visible products in JSON-LD", t => {
+  const published = shopSchema.parse({
+    ...structuredClone(sample), name: "Town Cafe", industry: "other", reservationsEnabled: false, menus: [], staff: [],
+    catalogProducts: [{ id: "blend", name: "Town Blend", price: 500, active: true }],
+  });
+  const shop = { id: "sample", slug: "sample-0123456789abcdef01234567", owner: "owner@example.com", published, draft: null, revision: 1, history: [] };
+  const shell = { html: '<html><head></head><body><div id="root"></div></body></html>', css: "" };
+  const home = () => buildStorefront(shop, [], "https://app.example.com", shell).pages[storefrontFile("", false, "en")];
+  const mode = process.env.GEMIHUB_HYBRID_DEMO;
+  t.after(() => {
+    if (mode === undefined) delete process.env.GEMIHUB_HYBRID_DEMO;
+    else process.env.GEMIHUB_HYBRID_DEMO = mode;
+  });
+  delete process.env.GEMIHUB_HYBRID_DEMO;
+  assert.doesNotMatch(home(), /class="sample-storefront"/);
+  process.env.GEMIHUB_HYBRID_DEMO = "true";
+  const html = home();
+  assert.match(html, /class="sample-storefront"/);
+  assert.match(html, /sample-cafe.webp/);
+  assert.match(html.slice(html.indexOf("<body")), /Town Blend/);
+  assert.match(html.slice(0, html.indexOf("<body")), /"name":"Town Blend"/);
+});
+
+test("a public restaurant home page embeds schema.org Restaurant JSON-LD with the hours, menu and list prices it shows", () => {
+  const config = restaurantDemoShops("2030-01-11")[0].config;
+  config.hours.holidays = ["2030-12-31"];
+  config.hours.specialDays = [{ date: "2030-12-30", start: "11:00", end: "15:00" }];
+  config.catalogProducts = [{ id: "sake", name: "Bottled sake", price: 3000, active: true }];
+  const published = shopSchema.parse({ ...config, name: "Robata Test" });
+  const shell = { html: '<html><head></head><body><div id="root"></div></body></html>', css: "" };
+  const jsonLd = (html: string) => JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]);
+  const shop = { id: "robata", slug: "robata", owner: "owner@example.com", published, draft: null, revision: 1, history: [] };
+  const html = buildStorefront(shop, [], "https://app.example.com", shell).pages[storefrontFile("", false, "en")];
+  const ld = jsonLd(html);
+  assert.equal(ld["@type"], "Restaurant");
+  assert.equal(ld.name, "Robata Test");
+  assert.ok(ld.openingHoursSpecification.every((spec: { dayOfWeek?: unknown; validFrom?: string }) => spec.dayOfWeek && !spec.validFrom));
+  assert.ok(ld.specialOpeningHoursSpecification.some((spec: { validFrom?: string; opens: string }) => spec.validFrom === "2030-12-31" && spec.opens === "00:00"));
+  assert.ok(ld.specialOpeningHoursSpecification.some((spec: { validFrom?: string; opens: string }) => spec.validFrom === "2030-12-30" && spec.opens === "11:00"));
+  const items = ld.hasMenu.hasMenuItem.map((item: { name: string }) => item.name);
+  assert.ok(items.length > 0);
+  assert.deepEqual(ld.makesOffer, [{ "@type": "Offer", price: 3000, priceCurrency: "JPY", itemOffered: { "@type": "Product", name: "Bottled sake" } }]);
+  const first = config.menus.find(menu => menu.active)!;
+  assert.deepEqual(ld.hasMenu.hasMenuItem[0], { "@type": "MenuItem", name: first.name, offers: { "@type": "Offer", price: first.price, priceCurrency: "JPY" } });
+  for (const item of [...items, "Bottled sake"]) assert.ok(html.slice(html.indexOf("<body")).includes(item), `${item} is shown on the page`);
+  assert.match(String(ld.acceptsReservations), /\/reserve$/);
+  assert.doesNotMatch(JSON.stringify(ld), /total|availab/i, "list prices only, never totals or seats");
+  published.screens = { about: { html: "<section>Welcome</section>", css: "" } };
+  published.header.showDetails = false;
+  const customHtml = buildStorefront(shop, [], "https://app.example.com", shell).pages[storefrontFile("", false, "en")];
+  const custom = jsonLd(customHtml);
+  assert.equal(custom.hasMenu, undefined);
+  assert.equal(custom.openingHoursSpecification, undefined);
+  assert.equal(custom.specialOpeningHoursSpecification, undefined);
+  assert.deepEqual(custom.makesOffer, ld.makesOffer);
+  assert.match(customHtml.slice(customHtml.indexOf("<body")), /Bottled sake/);
+
+  published.header.showDetails = true;
+  const home = () => buildStorefront(shop, [], "https://app.example.com", shell).pages[storefrontFile("", false, "en")];
+  const headerHtml = home();
+  assert.match(headerHtml, /class="salon-details"/);
+  assert.deepEqual(jsonLd(headerHtml).openingHoursSpecification, ld.openingHoursSpecification);
+  assert.equal(jsonLd(headerHtml).specialOpeningHoursSpecification, undefined);
+
+  published.appearance!.theme = { ...standardTheme, headerHtml: '<header><slot name="navigation"></slot></header>' };
+  const hiddenHtml = home();
+  assert.doesNotMatch(hiddenHtml, /class="salon-details"/);
+  assert.equal(jsonLd(hiddenHtml).openingHoursSpecification, undefined);
+});
+
+test("published salons and other shops classify active services separately from retail goods", () => {
+  const shell = { html: '<html><head></head><body><div id="root"></div></body></html>', css: "" };
+  for (const [industry, businessType, service, product] of [
+    ["hair", "HairSalon", "Haircut", "Shampoo"],
+    ["other", "LocalBusiness", "Repair appointment", "Repair kit"],
+  ] as const) {
+    const published = shopSchema.parse({ ...structuredClone(sample), industry, staff: [],
+      menus: [30, 60].map(duration => ({ id: `service-${duration}`, name: service, duration, price: duration * 100, active: true })),
+      catalogProducts: [500, 900].map(price => ({ id: `retail-${price}`, name: product, price, active: true })),
+    });
+    const shop = { id: industry, slug: industry, owner: "owner@example.com", published, draft: null, revision: 1, history: [] };
+    const html = buildStorefront(shop, [], "https://app.example.com", shell).pages[storefrontFile("", false, "en")];
+    const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1]);
+    assert.equal(ld["@type"], businessType);
+    assert.deepEqual(ld.makesOffer.map((offer: { itemOffered: unknown }) => offer.itemOffered), [
+      { "@type": "Service", name: service }, { "@type": "Service", name: service },
+      { "@type": "Product", name: product }, { "@type": "Product", name: product },
+    ]);
+    assert.deepEqual(ld.makesOffer.map((offer: { price: number }) => offer.price), [3000, 6000, 500, 900]);
+  }
+});
 
 test("static builds freeze the design, managed images and translated navigation without app code or private data", () => {
   const config = shopSchema.parse(structuredClone(sample)), imageId = "a".repeat(64);
@@ -138,7 +252,8 @@ test("publication uploads before cutover, reads never rebuild, and failed update
   assert.deepEqual((await store.shop(shop.id))!.storefrontRelease, release);
   assert.match(await (await get(top)).text(), /PREVIOUS_DESCRIPTION/);
   failAfter = Infinity;
-  assert.equal((await post(api + "/live-settings/basic", { value, requestId: randomUUID() })).status, 200);
+  const retried = await post(api + "/live-settings/basic", { value, requestId: randomUUID() });
+  assert.equal(retried.status, 200, await retried.clone().text());
   assert.match(await (await get(top)).text(), /NEXT_DESCRIPTION/);
   assert.notEqual((await store.shop(shop.id))!.storefrontRelease!.id, release.id);
   assert.ok(objects.has(storefrontObject(shop.id, release, storefrontFile("", false, "ja"))), "old objects survive cutover");
@@ -147,6 +262,22 @@ test("publication uploads before cutover, reads never rebuild, and failed update
   assert.equal(objects.has(storefrontObject(shop.id, release, storefrontFile("", false, "ja"))), false, "releases beyond retention are removed");
   assert.ok(objects.has(storefrontAssetObject(shop.id, css.split("/").pop()!)), "a stylesheet kept releases use is not removed");
   assert.equal((await get(css)).status, 200);
+
+  // A concurrent configuration change during conversion must survive the older build.
+  const legacyShop = (await store.shop(shop.id))!;
+  delete legacyShop.storefrontRelease;
+  await store.saveShop(legacyShop);
+  hold = new Promise<void>(resolve => { releaseHold = resolve; });
+  const writing = new Promise<void>(resolve => { started = resolve; });
+  const pending = get(top);
+  await Promise.race([writing, pending.then(async response => assert.fail(`conversion ended before upload: ${response.status} ${await response.text()}`))]);
+  const intervening = (await store.shop(shop.id))!;
+  intervening.published!.description = "CONCURRENT_DESCRIPTION";
+  await store.saveShop(intervening);
+  releaseHold(); hold = undefined; started = undefined;
+  assert.equal((await pending).status, 409);
+  assert.equal((await store.shop(shop.id))!.published!.description, "CONCURRENT_DESCRIPTION");
+  assert.match(await (await get(top)).text(), /CONCURRENT_DESCRIPTION/);
 
   // Publishing and withdrawing articles update the generated home, archive and article together.
   const content = { category: "blogs", title: "Winter story", date: "2030-01-02", slug: "winter", excerpt: "Winter excerpt", body: "WINTER_BODY" };

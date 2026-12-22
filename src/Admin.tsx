@@ -1,9 +1,10 @@
+import { useCloudFiles } from "./CloudFiles";
 import { tr, intlLocale } from "../shared/i18n";
 import { useEffect, useState } from "react";
 import { useApi } from "./api";
 
 type Run = (fn: () => Promise<void>) => Promise<void>;
-type ProviderStatus = { model: string; designModel: string; reviewModel: string; liveModel: string; phoneModel: string; imageModel: string; ready: boolean; key?: boolean; project?: boolean };
+type ProviderStatus = { model: string; designModel: string; reviewModel: string; liveModel: string; phoneModel: string; imageModel: string; ready: boolean; key?: boolean; apiKey?: boolean; project?: boolean };
 type AdminStatus = {
   demoGoogle: { email: string; connectedAt: string; connectedBy: string; rootFolderId?: string; healthy?: boolean } | null;
   judge: { active: boolean; configured: boolean; until: string | null; aiLimit: number; inviteUrl: string; inviteUrlEn: string; inviteUrlJa: string };
@@ -11,7 +12,7 @@ type AdminStatus = {
 };
 type JudgeRow = { email: string; shopName: string | null; slug: string | null; publication: string | null; createdAt: string | null; aiUsed: number; aiLimit: number; resets: number; mails: number; lastUsedAt: string | null };
 const at = (value?: string | null) => value ? new Date(value).toLocaleString(intlLocale(), { timeZone: "Asia/Tokyo", year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
-const providerName = (provider: "vertex" | "openai") => provider === "vertex" ? "Vertex AI (Gemini)" : "OpenAI";
+const providerName = (provider: "vertex" | "openai") => provider === "vertex" ? "Gemini" : "OpenAI";
 
 function Copy({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
@@ -21,6 +22,7 @@ function Copy({ value }: { value: string }) {
 
 /** Operator administration: the demo Google connection, judge access and the AI provider. */
 export function Admin({ run }: { run: Run }) {
+  const cloudFiles = useCloudFiles();
   const api = useApi();
   const [status, setStatus] = useState<AdminStatus>();
   const [judges, setJudges] = useState<JudgeRow[]>([]);
@@ -39,13 +41,13 @@ export function Admin({ run }: { run: Run }) {
 
     <section className="panel" aria-labelledby="admin-google-title">
       <h2 id="admin-google-title">{tr("デモ用 Google")}</h2>
-      <p className="small muted">{tr("審査員のお店はこの Google アカウントの Drive に、審査員ごとのフォルダで保存されます。店主の予約枠には、このアカウントのカレンダーの空き状況を使います。メールは送信しないため Gmail の権限は求めません。")}</p>
+      <p className="small muted">{(cloudFiles ? tr("審査員のお店のファイルはCloud Storageに保存します。このGoogle接続は、デモのカレンダー連携に使います。メールは送信しないためGmailの権限は求めません。") : tr("審査員のお店はこの Google アカウントの Drive に、審査員ごとのフォルダで保存されます。店主の予約枠には、このアカウントのカレンダーの空き状況を使います。メールは送信しないため Gmail の権限は求めません。"))}</p>
       {google ? <dl className="admin-facts">
         <div><dt>{tr("接続中のアカウント")}</dt><dd>{google.email}</dd></div>
         <div><dt>{tr("接続日時")}</dt><dd>{at(google.connectedAt)}<br /><small className="muted">{google.connectedBy}</small></dd></div>
         <div><dt>{tr("状態")}</dt><dd>{google.healthy === false ? <span className="admin-bad">{tr("再接続が必要です")}</span> : tr("接続済み")}</dd></div>
-        {google.rootFolderId && <div><dt>{tr("保存先")}</dt><dd><a href={`https://drive.google.com/drive/folders/${google.rootFolderId}`} target="_blank" rel="noreferrer">gemihub judges ↗</a></dd></div>}
-      </dl> : <p className="alert">{tr("未接続です。接続するまで審査員のお店は保存できません。")}</p>}
+        {!cloudFiles && google.rootFolderId && <div><dt>{tr("保存先")}</dt><dd><a href={`https://drive.google.com/drive/folders/${!cloudFiles && google.rootFolderId}`} target="_blank" rel="noreferrer">gemihub judges ↗</a></dd></div>}
+      </dl> : <p className="alert">{(cloudFiles ? tr("未接続です。デモのカレンダー連携を使う場合に接続してください。") : tr("未接続です。接続するまで審査員のお店は保存できません。"))}</p>}
       <div className="admin-actions">
         <a className="button primary" href="/admin/google/connect">{google ? tr("接続し直す") : tr("デモ用 Google を接続")}</a>
         {google && <button type="button" onClick={() => run(async () => {
@@ -99,7 +101,7 @@ export function Admin({ run }: { run: Run }) {
               <div><dt>{tr("音声相談モデル")}</dt><dd>{info.liveModel || tr("未設定")}</dd></div>
               <div><dt>{tr("電話受付モデル")}</dt><dd>{info.phoneModel || tr("未設定")}</dd></div>
               <div><dt>{tr("画像モデル")}</dt><dd>{info.imageModel || tr("未設定")}</dd></div>
-              {provider === "openai" && <div><dt>{tr("APIキー")}</dt><dd>{info.key ? tr("設定済み") : tr("未設定")}</dd></div>}
+              {(provider === "openai" || info.apiKey) && <div><dt>{tr("APIキー")}</dt><dd>{info.key || info.apiKey ? tr("設定済み") : tr("未設定")}</dd></div>}
               <div><dt>{tr("状態")}</dt><dd>{info.ready ? tr("利用できます") : <span className="admin-bad">{tr("設定が足りません")}</span>}</dd></div>
             </dl>
             <div className="admin-actions">

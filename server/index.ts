@@ -15,6 +15,12 @@ if (process.env.NODE_ENV === "production") {
 allowDemoShoppers();
 const port = Number(process.env.PORT || 3000);
 const store = new Store();
+if (process.env.SEED === "restaurant-demo") {
+  if (!store.memory) throw new Error("SEED=restaurant-demo needs DEMO_MODE=true: it writes demo shops and reservations");
+  const { seedRestaurantDemo } = await import("../scripts/seed-restaurant-demo.ts");
+  const seeded = await seedRestaurantDemo(store);
+  console.log(`Demo restaurants: ${seeded.shops.join(", ")} (tonight ${seeded.today}, banquet day ${seeded.banquetDate})`);
+}
 const server = createApp(store);
 server.listen(port, "0.0.0.0", () =>
   console.log(`${serviceName}: ${origin()} (port ${port})`),

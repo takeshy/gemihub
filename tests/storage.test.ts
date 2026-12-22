@@ -85,6 +85,23 @@ test("Firestore stores scoped business records and operational state durably wit
   queries.length = 0;
   assert.deepEqual((await first.records<Booking>("booking", shop)).map(row => row.id), [booking.id]);
   assert.deepEqual(queries, [`scope:booking:${shop.id}`], "shop reads query only that shop and record kind");
+  const pending = { id: "legacy-checkout", shopId: shop.id, phase: "awaiting_approval", booking };
+  await first.put("checkout", pending.id, pending);
+  // Simulate a journal written by an earlier deployment without the additional Firestore field.
+  delete [...cloud.values()].find(row => row.id === pending.id)!.checkoutWork;
+  await second.put("checkout", "other-checkout", { ...pending, id: "other-checkout", shopId: other.id });
+  assert.deepEqual((await first.checkoutsToReconcile(shop.id)).map(c => c.id), [pending.id]);
+  queries.length = 0;
+  assert.deepEqual((await restarted.checkoutsToReconcile(shop.id)).map(c => c.id), [pending.id]);
+  assert.deepEqual(queries, [`scope:checkout:${shop.id}`]);
+  await first.put("checkoutIndex", shop.id, { shopId: shop.id });
+  const later = { ...pending, id: "during-rollout", phase: "capturing" };
+  await second.put("checkout", later.id, later);
+  delete [...cloud.values()].find(row => row.id === later.id)!.checkoutWork;
+  assert.ok((await restarted.checkoutsToReconcile(shop.id)).some(c => c.id === later.id));
+  await first.put("checkout", later.id, { ...later, phase: "failed" });
+  await first.put("checkout", pending.id, { ...pending, phase: "expired" });
+  assert.deepEqual(await second.checkoutsToReconcile(shop.id), []);
   const conversation = await createConversation(first, shop, shop.owner, "modify", randomUUID());
   await appendChatMessage(first, shop, conversation, { role: "user", text: "Persist before publishing", requestId: randomUUID() });
   assert.equal((await readConversation(restarted, shop, shop.owner, conversation.id)).messages[0].text, "Persist before publishing");

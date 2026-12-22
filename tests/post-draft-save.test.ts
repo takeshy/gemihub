@@ -1,3 +1,4 @@
+import { shopStorage } from "../server/shop-storage.ts";
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -17,7 +18,7 @@ process.env.DEMO_MODE = "true";
 test("draft saves need no model, Drive or storefront rebuild and do not wait for the configuration lock", async t => {
   const store = new Store(":memory:"), shop = await store.createShop("draft-owner@example.com");
   shop.published = structuredClone(sample);
-  shop.google = { folderId: "folder", specId: "spec", historyId: "history" };
+  shop.storage = await shopStorage(store).provision(shop, sample, "");
   await store.saveShop(shop);
   for (const [token, email] of [["owner", shop.owner], ["other", "another@example.com"]]) {
     await store.put("session", digest(token), { user: { email, name: token, role: "owner" }, expires: Date.now() + 600000 });

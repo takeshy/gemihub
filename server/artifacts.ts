@@ -1,7 +1,7 @@
 import { formatMoney, currencyOf, regionOf } from "../shared/region.ts";
 import { localizeShell } from "../shared/html.ts";
 import { tr } from "../shared/i18n.ts";
-import { shopSchema, type ShopConfig } from "./domain.ts";
+import { publishedProducts, shopSchema, type ShopConfig } from "./domain.ts";
 import { renderCustomPage } from "./page-renderer.tsx";
 import { renderChrome } from "./chrome-renderer.tsx";
 import { systemSvg } from "./shop-system.ts";
@@ -35,9 +35,8 @@ export function renderShop(config: ShopConfig, shell: string) {
             (m) =>
               tr("<li>{0} · {1}分 · {2}</li>", escapeHtml(m.name), m.duration, escapeHtml(formatMoney(m.price, currencyOf(regionOf(c)), "en-US"))),
           )
-          .join(
-            "",
-          )),
+          .concat(publishedProducts(c).map(product => `<li>${escapeHtml(product.name)} · ${escapeHtml(formatMoney(product.price, product.currency, "en-US"))}</li>`))
+          .join("")),
     );
 }
 export function driveSnapshot(config: ShopConfig, shell: string, readAsset?: ReadBuildAsset, menuImages?: Record<string, import("./menu-image-domain.ts").MenuImageData>): Record<string, string> {
@@ -72,7 +71,7 @@ export function artifacts(config: ShopConfig, shell: string, readAsset?: ReadBui
     "admin/system.svg": systemSvg(c),
     "admin/index.html": shell,
     "schema.md":
-      tr("# データ構造 v1\n\n設定・予約・問い合わせ・お客様・メンバー・記事・AIチャットの正本はFirestoreです。Google Sheetsは使用しません。\n\n## 書き出し\n店主は「公開の設定」からJSON全体またはCSVをダウンロードできます。JSONにはschemaVersion、exportedAt、shop（設定・下書き・変更履歴）、records、本人のchatsとmessagesが含まれます。CSVは予約・お客様・お問い合わせ・メモ・メンバー・記事・メニュー・スタッフを選べます。\n\n## ファイルと権限\n画像・添付・仕様書・変更履歴・オフラインページは店主のDriveに保存します。書き出しには画像・添付の参照を含みますが、本体・認証情報・他人の非公開チャットは含みません。JSON・CSVの編集では本番データは変わりません。予約の取消やメンバーの解除はアプリから操作します。\n"),
+      tr("# データ構造 v1\n\n設定・予約・問い合わせ・お客様・メンバー・記事・AIチャットの正本はFirestoreです。Google Sheetsは使用しません。\n\n## 書き出し\n店主は「公開の設定」からJSON全体またはCSVをダウンロードできます。JSONにはschemaVersion、exportedAt、shop（設定・下書き・変更履歴）、records、本人のchatsとmessagesが含まれます。CSVは予約・お客様・お問い合わせ・メモ・メンバー・記事・メニュー・スタッフを選べます。\n\n## ファイルと権限\n画像・添付・仕様書・変更履歴・オフラインページは非公開のCloud Storageに保存します。ZIPにはファイルの本体も含め、認証情報・他人の非公開チャットは含みません。JSON・CSVの編集では本番データは変わりません。予約の取消やメンバーの解除はアプリから操作します。\n"),
   };
 }
 export const checklist = () => [

@@ -1,5 +1,9 @@
+import { hasLegacyNotes } from "./legacy-notes.ts";
+import { createFolder, provision as provisionDrive, readDriveText, syncConfig as syncDriveConfig, syncPostFiles as syncDrivePosts, trashFile } from "./google.ts";
+import { driveDesignVersions, demoDesignVersions } from "./design-versions.ts";
 import { googleCallbackPath } from "../shared/brand.ts";
 import { headerCopyKeys } from "../shared/storefront-copy.ts";
+import { customerStartPane, storefrontScreenAvailable } from "../shared/navigation.ts";
 import { forEachConcurrent } from "./concurrency.ts";
 import { shopExport, exportRows, exportCsv, exportColumns, type ExportTable } from "./data-export.ts";
 import { proposeSettings, settingsChanges, type SettingsProposal } from "./settings-ai.ts";
@@ -7,7 +11,6 @@ import { proposePhoneRules } from "./phone-rules-ai.ts";
 import { phoneRulesProposalSchema, type PhoneRulesProposal } from "../shared/phone.ts";
 import { renderLanding } from "./landing.ts";
 import { renderLegal } from "./legal.ts";
-import { hasLegacyNotes } from "./legacy-notes.ts";
 import { localizeShell } from "../shared/html.ts";
 import { tr, intlLocale, getLocale, listSeparator } from "../shared/i18n.ts";
 import { localeForRequest, requestLocale, regionForRequest } from "./i18n.ts";
@@ -34,6 +37,13 @@ import { answerConsultation, appendVoiceConsultation, deleteConsultation, consul
 import { conversations, createConversation, readConversation, searchConversationHistory, conversationContext, appendChatMessage, attachChatPlan, conversationInputSchema, chatReferenceSchema, chatMessageId, type ShopConversation, type ShopChatMessage, type ChatReference, type ChatGeneration } from "./shop-chat.ts";
 import { answeredFinalDetails, finalDetailsQuestion, initialInterviewFacts, requestIntentSchema, requestIntentInstruction } from "./request-intent.ts";
 import { customerProfileSchema, memberProfile } from "./customer-profile.ts";
+import { platformMailer, type PlatformMailer } from "./platform-mail.ts";
+import { ownerEmailLogin, isSalon } from "./owner-email-login.ts";
+import { zip } from "./zip.ts";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { shopStorage } from "./shop-storage.ts";
+import { storageDesignVersions } from "./storage-versions.ts";
 import { emailLogin, type LoginMailer } from "./email-login.ts";
 import { parentLogin, proxyPathAllowed } from "./parent-login.ts";
 import { issueCoupons, hasActiveCoupons, campaignEnabled, couponWallet, applyCoupon, syncCouponUse, validateCouponRule, grantManualCoupons } from "./coupons.ts";
@@ -56,8 +66,14 @@ import { resolve, extname, sep } from "node:path";
 import { z } from "zod";
 import { Store, bookingLockKey, mailLockKey, postLockKey, isArchivedShop, type Shop, type User } from "./store.ts";
 import { resetShop } from "./shop-reset.ts";
-import { driveDesignVersions, demoDesignVersions, preserveDesignVersion, retireDesignVersions, pruneDesignVersions, nextDesignPublication, currentDesignPublication, restoreDesign, sameDesign, parseTargetKey, targetKey, versionsFor, targetLabel, indexedDesignVersions, hasCurrentDesignIndex, sameAsCurrent } from "./design-versions.ts";
+import { blocksPublication } from "../shared/theme-proposal.ts";
+import { listOnParent, removeFromParent } from "./hybrid-registry.ts";
+import { parentListingEnabled, parentListingPending, syncParentListing } from "./parent-registry.ts";
+import { preserveDesignVersion, retireDesignVersions, pruneDesignVersions, nextDesignPublication, currentDesignPublication, restoreDesign, sameDesign, parseTargetKey, targetKey, versionsFor, targetLabel, indexedDesignVersions, hasCurrentDesignIndex, sameAsCurrent } from "./design-versions.ts";
 import { createInitialTheme, initialThemeConfig, initialIntroductionPages, initialThemePreview, type ThemeRun } from "./initial-theme.ts";
+import { publicAi, memoryAiState } from "./public-ai.ts";
+import { createPublicLiveUpgrade } from "./public-live.ts";
+import { lateReleaseMinutes } from "../shared/seating.ts";
 import { aggregateCustomers, customerSummaries, phoneCustomerSchema, phoneKey, ensurePhoneCustomer, savePhoneCustomer, customerFilterSchema, customerSince, customerImages, customerAttachmentSchema, normalizeEmail, type CustomerNote, type CustomerAttachment, type Inquiry, type CustomerRecord } from "./customers.ts";
 import { attachmentUnavailable, googleCustomerFiles, memoryCustomerFiles, readAttachment, type CustomerFiles } from "./customer-files.ts";
 import { uploadMenuImage, readMenuImage, menuImageResource, validateMenuImages, validateImageIds, menuImageSnapshot, type ImageUpload } from "./menu-images.ts";
@@ -65,7 +81,7 @@ import { listImages, updateImage, archiveImage, generateLibraryImage } from "./i
 import { generateImage } from "./image-generation.ts";
 import { managedImageIds } from "./image-references.ts";
 import { generateImageSchema, requestImageIdsSchema, requestImageCountLimit, requestImageTotalLimit } from "./image-library-domain.ts";
-import { readRequestImages, validateProposedImages, validatePageImage } from "./request-images.ts";
+import { readRequestImages, validateProposedImages, validatePageImage, type RequestImage } from "./request-images.ts";
 import { addCustomerNote, touchCustomer } from "./customer-notes.ts";
 import {
   shopSchema,
@@ -82,23 +98,27 @@ import {
   menuSelection,
   bookingMenuName,
   ownerStaffId,
+  seatOnlyMenuId,
+  canPublishShop,
+  bookingContactEmail,
+  restaurantReservations,
+  reservationsEnabled,
+  allowsGuestInquiries,
   type ShopConfig,
   type Booking,
 } from "./domain.ts";
+import { agenticSite, appSite, clientAddress, parentSite, storefrontAssistant, supportsShopAgent } from "./agentic.ts";
+/** Reservations one address may make at a restaurant in an hour, and upcoming ones one phone number may hold there. */
+const guestBookingsPerHour = 10, guestBookingsPerPhone = 3;
+import { canSeat, durationFor, reservableCourse, seatAvailability, seatProblemText, seatingProblem, seatsFor } from "./seats.ts";
 import {
   oauth,
   clients,
   encrypt,
-  provision,
-  syncConfig,
   sendMail,
-  syncPostFiles,
-  readDriveText,
-  createFolder,
-  trashFile,
 } from "./google.ts";
-import { fromMinor, regionOf, currencyOf, dateIn, formatMinor, formatMoney, zonedDate } from "../shared/region.ts";
-import { themeImageIds } from "../shared/presentation.ts";
+import { fromMinor, toMinor, regionOf, currencyOf, dateIn, formatMinor, formatMoney, zonedDate } from "../shared/region.ts";
+import { themeImageIds, type Theme } from "../shared/presentation.ts";
 import { judgeActive, judgeInvite, judgeUntil, judgeAiLimit, judgeEmailDomain, judgeCallerNumber, judgePhoneSettings, judgePhonePin, isJudgeEmail, isJudgeCustomerEmail, isAdmin, accessPasswordEnabled, accessPasswordMatches, secretMatches, demoGoogleUnavailable, type DemoGoogle, type JudgeMail, type JudgeUsage } from "./judge.ts";
 import { converse, draftText, type ShopData } from "./assistant.ts";
 import { paypalOps, relevantProposals } from "./paypal-ops.ts";
@@ -113,6 +133,7 @@ import {
   digest,
   equal,
   checkOrigin,
+  configuredOrigin,
   origin,
   demoEnabled,
   demoCustomerEmail,
@@ -151,11 +172,11 @@ import {
   summarizePost,
   type Post,
 } from "./post-domain.ts";
-import { liveValue, updateLiveValue, type LiveSection } from "./live-settings.ts";
+import { liveValue, updateLiveValue, type LiveSection, type AiSection } from "./live-settings.ts";
 import { editorIndex, contentHash } from "./editor-sync.ts";
 import { createPageWithAI, mergePageWithAI, messageSchema, profileSchema, themeProfileSchema } from "./page-ai.ts";
 import { pageSchema, headerPartSchema, footerPartSchema } from "./pages.ts";
-import { buildStorefront, canonicalBase, storefrontAssetName, storefrontAssetObject, storefrontAssetType, storefrontFile, storefrontGarbage, storefrontObject, storefrontRenderer, storefrontRetainedReleases, storefrontShell, writeStorefront, type StorefrontRelease } from "./storefront-build.tsx";
+import { buildStorefront, canonicalBase, storefrontAssetName, storefrontAssetObject, storefrontAssetType, storefrontFile, storefrontGarbage, storefrontObject, storefrontRenderer, storefrontRetainedReleases, storefrontShell, writeStorefront, translatedPosts, type StorefrontTranslation, type StorefrontRelease } from "./storefront-build.tsx";
 import { bucketStorefrontFiles, memoryStorefrontFiles, type StorefrontFiles } from "./storefront-files.ts";
 import { releaseScopeSchema, scopedSource, scopedConfig, same, type ReleaseScope } from "./pages.ts";
 import { calendarGateway, calendarScope, connections, connectOwnerCalendar, bookingCalendars, availableSlots, nextAvailableSlots, type CalendarConnection, type CalendarGateway } from "./calendar.ts";
@@ -190,8 +211,11 @@ type Plan = {
   requiresSetup?: boolean;
   themeRunId?: string;
   themeReview?: { attempts: number; approved: boolean; rendered?: boolean };
+  /** The shop's own AI design is being made separately and will be offered once ready. */
+  themeProposal?: true;
   chat?: ChatReference;
   local?: boolean;
+  settingsSection?: LiveSection;
   scope?: ReleaseScope;
   createdAt: number;
   checklist: string[];
@@ -199,6 +223,22 @@ type Plan = {
   /** The owner's request text, recorded in history.md when the plan is published. */
   request?: string;
 };
+/** The shop's own AI design, generated after the shop opens with the built-in design. */
+type ThemeProposal = {
+  shopId: string;
+  status: "generating" | "ready" | "failed" | "dismissed" | "applied";
+  themeRunId: string;
+  planId?: string;
+  request: string;
+  imageIds: string[];
+  config: ShopConfig;
+  theme?: Theme;
+  startedAt: number;
+  updatedAt: number;
+  error?: string;
+};
+/** A job that has not reported for this long was lost (for example, to a restart) and can be retried. */
+const themeProposalStaleMs = 30 * 60 * 1000;
 type Job = {
   id: string;
   shopId: string;
@@ -270,10 +310,16 @@ function redirect(res: ServerResponse, to: string) {
   res.writeHead(302, { Location: to });
   res.end();
 }
-const useDemoAi = () => demoEnabled() && !vertexProject();
+const useDemoAi = () => demoEnabled() && !vertexProject() && !vertexStatus().apiKey;
+
+export function useCloudFiles(store: Pick<Store, "memory">, objects?: StorefrontFiles) {
+  const backend = process.env.SHOP_STORAGE;
+  if (backend && backend !== "drive" && backend !== "gcs") throw new Error("SHOP_STORAGE must be drive or gcs");
+  return backend ? backend === "gcs" : store.memory || !!objects || !!process.env.SHOP_FILES_BUCKET;
+}
 
 export function createApp(
-  store = new Store(),
+  backend: Store | { store: Store; fictionalDemo: boolean } = new Store(),
   intelligence: {
     propose: typeof propose;
     proposeArticle: typeof proposeArticle;
@@ -298,16 +344,47 @@ export function createApp(
   loginMailer?: LoginMailer,
   storefrontFiles?: StorefrontFiles,
   phoneConnector?: PhoneConnector,
+  platformSend?: PlatformMailer,
+  shopObjects?: StorefrontFiles,
+  englishStorefronts?: ReadonlyMap<string, StorefrontTranslation>,
 ) {
+  const fictionalDemo = "fictionalDemo" in backend && backend.fictionalDemo === true;
+  const store = "store" in backend ? backend.store : backend;
+  const translationFor = (shopId: string) => getLocale() === "en" ? englishStorefronts?.get(shopId) : undefined;
   const logs = new ShopLogs(store);
   const parentOwnerLogin = parentLogin(store);
+  const managedAi = publicAi({ ...(store.memory ? { state: memoryAiState() } : {}) });
   paymentGateway = loggedPaymentGateway(paymentGateway, logs);
   const reportError = (error: unknown) => { logs.error(error); console.error(error); };
   const integration = integrationAlerts({ store, appOrigin: () => origin(), log: (event, data) => console.error(JSON.stringify({ event, ...data })) });
-  const crmFiles = customerFiles || (store.memory ? memoryCustomerFiles(store) : googleCustomerFiles);
-  const inquiryStorage = (shop: Shop): InquiryFileStorage => async () => ({ files: crmFiles, token: store.memory ? "" : await store.ownerToken(shop) || fail(503, tr("店主の Google 再接続が必要です")) });
+  const fileStorage = shopStorage(store, shopObjects);
+  // Production shops keep Drive unless the deployment explicitly uses Cloud Storage.
+  // A bucket for published storefronts alone must never switch private file storage.
+  const cloudFiles = useCloudFiles(store, shopObjects);
+  const syncConfig = cloudFiles ? fileStorage.syncConfig : syncDriveConfig;
+  const syncPostFiles = cloudFiles ? fileStorage.syncPostFiles : syncDrivePosts;
+  const connection = (shop: Shop) => cloudFiles ? shop.storage : shop.google;
+  const fileToken = async (shop: Shop) => cloudFiles || store.memory ? "" :
+    await store.ownerToken(shop) || fail(503, tr("店主の Google 再接続が必要です"));
+  const designVersions = (shop: Shop, token: string) => cloudFiles ? storageDesignVersions(shop, fileStorage) :
+    token ? driveDesignVersions(token) : demoDesignVersions(store);
+  const crmFiles = customerFiles || (cloudFiles ? fileStorage.customerFiles : store.memory ? memoryCustomerFiles(store) : googleCustomerFiles);
+  const inquiryStorage = (shop: Shop): InquiryFileStorage => async () => ({ files: crmFiles, token: await fileToken(shop) });
   const pageFiles = storefrontFiles || (store.memory ? memoryStorefrontFiles(store) : bucketStorefrontFiles());
   const ownerToken = (shop: Shop) => store.ownerToken(shop);
+  // This server also runs beside real storefronts with a shared, live mail relay.
+  const demoMailDisabled = async () => { throw Object.assign(new Error("Email is unavailable in the fictional demo."), { status: 503 }); };
+  const serviceMail = fictionalDemo ? demoMailDisabled : platformSend || platformMailer();
+  const ownerLogin = ownerEmailLogin(store, serviceMail, process.env.OWNER_EMAIL_ENTRY_PATH);
+  const operatorMailReady = () => !fictionalDemo && !!(platformSend || process.env.PARENT_MAIL_URL || process.env.PLATFORM_GMAIL_REFRESH_TOKEN);
+  const mailReady = async (shop: Shop) => !fictionalDemo && (operatorMailReady() || !!await ownerToken(shop));
+  const mailForShop = async (shop: Shop, to: string, subject: string, text: string, cc: string[] = [], attachments: import("./google.ts").MailAttachment[] = []) => {
+    if (fictionalDemo) return demoMailDisabled();
+    if (operatorMailReady()) return serviceMail(to, subject, text, cc, attachments);
+    const token = await ownerToken(shop);
+    if (!token) throw Object.assign(new Error(tr("運営側のGmail送信設定が必要です。")), { status: 503 });
+    await sendMail(token, to, subject, text, cc, attachments);
+  };
   /** The demo customer arrives already registered, so a demo booking skips the member form. */
   const ensureDemoCustomer = async (customer: User, shopId: string) => {
     const key = `${shopId}:${customer.email}`;
@@ -323,14 +400,13 @@ export function createApp(
       if (shop && !isArchivedShop(shop) && !await operator(user, shop)) logs.activity(shop.id, user.email, "login");
     } catch { console.warn(JSON.stringify({ event: "customer_login_log_failed", shopId: user.shopId })); }
   };
-  const customerEmailLogin = emailLogin(store, loginMailer || (async (shop, to, subject, text) => {
+  const customerEmailLogin = emailLogin(store, fictionalDemo ? demoMailDisabled : loginMailer || (async (shop, to, subject, text) => {
     if (shop.judge) { await enqueue(shop, "mail", { to, subject, body: text }); return; }
-    const token = await ownerToken(shop) || fail(503, tr("店主の Google 再接続が必要です"));
-    await sendMail(token, to, subject, text);
+    await mailForShop(shop, to, subject, text);
   }));
   async function imageResponse(req: IncomingMessage, res: ServerResponse, shop: Shop, imageId: string, url: URL) {
     const view = z.enum(["original", "display", "thumbnail"]).parse(url.searchParams.get("view") || "original");
-    const image = await menuImageResource(store, shop, imageId, crmFiles, async () => store.memory ? "" : await ownerToken(shop) || fail(503, tr("店主の Google 再接続が必要です")), view);
+    const image = await menuImageResource(store, shop, imageId, crmFiles, () => fileToken(shop), view);
     res.setHeader("Cache-Control", "private, max-age=0, must-revalidate");
     res.setHeader("ETag", image.etag);
     const tags = String(req.headers["if-none-match"] || "").split(",").map(tag => tag.trim().replace(/^W\//, ""));
@@ -347,6 +423,12 @@ export function createApp(
     const value = (await store.get<ProviderSetting>("setting", "aiProvider"))?.provider || "vertex";
     providerCache = { value, at: Date.now() };
     return value;
+  });
+  /** Judge AI usage: one quota per judge, never restored by a reset. */
+  const chargeJudge = (email: string) => store.locked(`judge-usage:${email}`, async () => {
+    const usage = await store.get<JudgeUsage>("judgeUsage", email) || { email, count: 0 };
+    if (usage.count >= judgeAiLimit()) fail(429, tr("審査用のAI利用回数の上限に達しました"));
+    await store.put("judgeUsage", email, { ...usage, count: usage.count + 1, lastUsedAt: new Date().toISOString() });
   });
   /** Judge shops nest under the operator's "gemihub judges/<judge>" Drive folder. */
   async function judgeParent(shop: Shop, token: string) {
@@ -367,19 +449,15 @@ export function createApp(
       return id;
     });
   }
-  /** Judge AI usage: one quota per judge, never restored by a reset. */
-  const chargeJudge = (email: string) => store.locked(`judge-usage:${email}`, async () => {
-    const usage = await store.get<JudgeUsage>("judgeUsage", email) || { email, count: 0 };
-    if (usage.count >= judgeAiLimit()) fail(429, tr("審査用のAI利用回数の上限に達しました"));
-    await store.put("judgeUsage", email, { ...usage, count: usage.count + 1, lastUsedAt: new Date().toISOString() });
-  });
-  /** The shop's spec.md and history.md as stored in Drive, generated from the settings when not yet stored. */
+  /** Read the stored documents when available, or generate them from the settings. */
   async function shopDocuments(shop: Shop) {
     const generated = documents(await effective(shop), shop.history);
-    const token = shop.google ? await ownerToken(shop) : undefined;
-    if (!shop.google || !token) return generated;
+    const files = connection(shop);
+    if (!files) return generated;
     try {
-      const [spec, history] = await Promise.all([readDriveText(token, shop.google.specId), readDriveText(token, shop.google.historyId)]);
+      const token = await fileToken(shop);
+      const read = (id: string) => cloudFiles ? fileStorage.readText(shop, id) : readDriveText(token, id);
+      const [spec, history] = await Promise.all([read(files.specId), read(files.historyId)]);
       return { spec: spec.trim() ? spec : generated.spec, history: history.trim() ? history : generated.history };
     } catch (error) {
       reportError(error);
@@ -414,11 +492,17 @@ export function createApp(
       },
     };
   }
-  const provisionShop = async (shop: Shop, config: ShopConfig, token: string) =>
-    provision(shop, config, token, await judgeParent(shop, token));
+  async function provisionShop(shop: Shop, config: ShopConfig, token: string) {
+    if (cloudFiles) shop.storage = await fileStorage.provision(shop, config, token);
+    else {
+      if (shop.storage) fail(409, "Cloud Storage is required for this shop");
+      shop.google = await provisionDrive(shop, config, token, await judgeParent(shop, token));
+    }
+  }
   const operator = async (user: User | undefined, shop: Shop) => {
     if (user?.proxyShopId && user.proxyShopId !== shop.id) return false;
     if (!user || user.authMethod === "email" || isArchivedShop(shop)) return false;
+    if (user.authMethod === "owner-email" && isSalon((shop.published || shop.draft || sample).industry)) return false;
     if (user.email === shop.owner) return true;
     const account = await store.get<StaffAccount>("staffAccount", staffAccountKey(shop.id, user.email));
     if (account && !shop.published?.staff.some(staff => staff.id === account.staffId)) return false;
@@ -431,7 +515,7 @@ export function createApp(
   };
   const assertOwner = (user: User | undefined, shop: Shop) => {
     if (user?.proxyShopId && user.proxyShopId !== shop.id) fail(403, tr("店主のみ利用できます"));
-    if (isArchivedShop(shop) || user?.authMethod === "email" || user?.email !== shop.owner) fail(403, tr("店主のみ利用できます"));
+    if (isArchivedShop(shop) || user?.authMethod === "email" || user?.authMethod === "owner-email" && isSalon((shop.published || shop.draft || sample).industry) || user?.email !== shop.owner) fail(403, tr("店主のみ利用できます"));
   };
   const inquiries = (shop: Shop, history = true) => readInquiries(store, shop, history);
   const customersFor = async (shop: Shop, url: URL, history = true) => {
@@ -520,7 +604,7 @@ export function createApp(
   }
   // A missing or unreadable image is left out of the public page instead of blocking every save.
   async function storefrontImages(shop: Shop, posts: Post[]) {
-    const token = store.memory ? "" : await ownerToken(shop) || "";
+    const token = await fileToken(shop);
     const images: Record<string, import("./menu-image-domain.ts").MenuImageData> = {};
     await forEachConcurrent([...new Set([...managedImageIds(shop.published!), ...publishedPostImageIds(posts)])], 4, async id => {
       try { images[id] = await readMenuImage(store, shop, id, crmFiles, token, "display"); }
@@ -528,33 +612,139 @@ export function createApp(
     });
     return images;
   }
-  async function savePublicShop(shop: Shop) {
-    let dropped: StorefrontRelease[] = [];
-    if (shop.published) {
+  const themeJobs = new Map<string, number>();
+  // A job recorded before this server started cannot still be running here.
+  const serverStartedAt = Date.now();
+  // Runs the shop's first AI design outside any request; progress is saved so a retry can resume it.
+  async function runThemeProposal(proposal: ThemeProposal) {
+    if (themeJobs.get(proposal.shopId) === proposal.startedAt) return;
+    themeJobs.set(proposal.shopId, proposal.startedAt);
+    const finish = (update: Partial<ThemeProposal>, run?: ThemeRun) => store.locked(proposal.shopId, async () => {
+      const latest = await store.get<ThemeProposal>("themeProposal", proposal.shopId);
+      const shop = await store.shop(proposal.shopId);
+      // A newer job or a reset supersedes this one's checkpoints and final result.
+      if (!latest || latest.startedAt !== proposal.startedAt || latest.status !== "generating" || !shop || isArchivedShop(shop)) return;
+      await store.transaction(async () => {
+        if (run) await store.put("initialThemeRun", proposal.themeRunId, run);
+        await store.put("themeProposal", proposal.shopId, { ...latest, ...update, updatedAt: Date.now() });
+      });
+    });
+    try {
+      const shop = await store.shop(proposal.shopId);
+      if (!shop || isArchivedShop(shop)) return;
+      const run = await withAiDeadline(visualGenerationTimeoutMs, async () => {
+        const images = await readRequestImages(store, shop, proposal.imageIds, crmFiles, proposal.imageIds.length ? await fileToken(shop) : "");
+        return (intelligence.initialTheme || createInitialTheme)({ config: proposal.config, request: proposal.request, images }, {
+          state: await store.get<ThemeRun>("initialThemeRun", proposal.themeRunId),
+          save: state => finish({}, state),
+          checkContrast: candidate => (intelligence.themeContrast || checkInitialThemeContrast)(candidate, images),
+        });
+      });
+      if (!run.candidate) throw new Error(tr("デザインを作成できませんでした"));
+      await finish({ status: "ready", theme: run.candidate });
+    } catch (error) {
+      const message = error instanceof Error ? error.message.slice(0, 600) : tr("デザインを作成できませんでした");
+      console.error(JSON.stringify({ event: "theme_proposal_failed", shopId: proposal.shopId, error: message }));
+      await finish({ status: "failed", error: message }).catch(reportError);
+    } finally {
+      if (themeJobs.get(proposal.shopId) === proposal.startedAt) themeJobs.delete(proposal.shopId);
+    }
+  }
+  async function startThemeProposal(input: Omit<ThemeProposal, "status" | "startedAt" | "updatedAt">) {
+    const previous = await store.get<ThemeProposal>("themeProposal", input.shopId);
+    const now = Date.now();
+    const proposal: ThemeProposal = { ...input, status: "generating", startedAt: Math.max(now, (previous?.startedAt ?? 0) + 1), updatedAt: now };
+    // Start only after the plan and its linked proposal are saved.
+    await store.put("themeProposal", proposal.shopId, proposal);
+    store.afterCommit(() => { void runThemeProposal(proposal).catch(reportError); });
+    return proposal;
+  }
+  const proposalMatchesPlan = (proposal: ThemeProposal | undefined, plan: Plan) =>
+    !!proposal && !!plan.themeProposal && proposal.themeRunId === plan.themeRunId && (!proposal.planId || proposal.planId === plan.id);
+  async function themeProposalFor(shopId: string, planId: string | null) {
+    if (planId === null) return store.get<ThemeProposal>("themeProposal", shopId);
+    const [proposal, plan] = await Promise.all([
+      store.get<ThemeProposal>("themeProposal", shopId),
+      store.get<Plan>("plan", planId),
+    ]);
+    return plan?.shopId === shopId && proposalMatchesPlan(proposal, plan) ? proposal : undefined;
+  }
+  function themeProposalView(proposal: ThemeProposal | undefined) {
+    if (!proposal || proposal.status === "dismissed" || proposal.status === "applied") return { status: "none" as const };
+    const lost = proposal.status === "generating" && themeJobs.get(proposal.shopId) !== proposal.startedAt && (proposal.updatedAt < serverStartedAt || Date.now() - proposal.updatedAt > themeProposalStaleMs);
+    return { status: lost ? "failed" as const : proposal.status, startedAt: proposal.startedAt, ...(proposal.status === "ready" ? { theme: proposal.theme } : {}), ...(lost ? { error: tr("デザインの作成が中断されました。もう一度作成できます。") } : proposal.error ? { error: proposal.error } : {}) };
+  }
+  async function assertPublicDesignDecided(shop: Shop) {
+    if (shop.published && shop.publication !== "provisional") return;
+    const proposal = await store.get<ThemeProposal>("themeProposal", shop.id);
+    if (blocksPublication(themeProposalView(proposal).status)) fail(409, tr("お店専用のデザインを決めてから本番公開してください。"));
+  }
+  async function savePublicShop(shop: Shop, appliedTheme?: ThemeProposal) {
+    const initial = await store.shop(shop.id);
+    let previousBookings = await store.hasPreviousBookings(shop);
+    const dropped: StorefrontRelease[] = [];
+    async function prepareRelease() {
+      if (!shop.published) return;
       try {
         const posts = await postsFor(shop);
-        const build = buildStorefront(shop, publicPosts(posts), origin(), await storefrontShell(), await storefrontImages(shop, posts));
-        const release = await writeStorefront(pageFiles, shop.id, build, shop.storefrontRelease);
-        const history = [shop.storefrontRelease, ...shop.storefrontPrevious || []].filter((item): item is StorefrontRelease => !!item && item.id !== release.id);
-        shop.storefrontPrevious = history.slice(0, storefrontRetainedReleases);
-        dropped = history.slice(storefrontRetainedReleases);
-        shop.storefrontRelease = release;
-        storefrontRetry.delete(shop.id);
+        const build = buildStorefront(shop, publicPosts(posts), configuredOrigin(), await storefrontShell(), await storefrontImages(shop, posts), previousBookings, englishStorefronts?.get(shop.id));
+        return await writeStorefront(pageFiles, shop.id, build, shop.storefrontRelease);
       } catch (error) {
         reportError(error);
         fail(503, tr("公開ページの保存に失敗しました。以前の公開ページは保持しています。同じ操作を再試行してください。"));
       }
     }
+    let release = await prepareRelease();
+    async function currentShop() {
+      const current = await store.shop(shop.id);
+      if (!current) fail(404, tr("お店がありません"));
+      if (JSON.stringify(current.published) !== JSON.stringify(initial?.published) || current.publication !== initial?.publication)
+        fail(409, tr("お店の状態が変わりました。画面を読み直してください。"));
+      return current;
+    }
+    const current = await currentShop();
     // Only a changed configuration needs to commit between booking operations.
     // Refreshing files for the same configuration remains independent.
-    const current = await store.shop(shop.id);
-    if (JSON.stringify(current?.published) === JSON.stringify(shop.published)) await store.saveShop(shop);
-    else await store.locked(bookingLockKey(shop.id), () => store.saveShop(shop));
+    const firstPublicRelease = shop.publication === "public" && !!shop.published &&
+      (!current?.published || current.publication === "provisional");
+    if (firstPublicRelease && !shop.judge && parentListingEnabled()) shop.parentListing = "pending";
+    const save = async () => {
+      if (release) {
+        const releaseId = release.id;
+        const history = [shop.storefrontRelease, ...shop.storefrontPrevious || []].filter((item): item is StorefrontRelease => !!item && item.id !== releaseId);
+        shop.storefrontPrevious = history.slice(0, storefrontRetainedReleases);
+        dropped.push(...history.slice(storefrontRetainedReleases));
+        shop.storefrontRelease = release;
+      }
+      if (appliedTheme) await store.transaction(async () => {
+        await store.saveShop(shop);
+        await store.put("themeProposal", shop.id, { ...appliedTheme, status: "applied", updatedAt: Date.now() });
+      });
+      else await store.saveShop(shop);
+      storefrontRetry.delete(shop.id);
+    };
+    if (JSON.stringify(current.published) === JSON.stringify(shop.published)) await save();
+    else await store.locked(bookingLockKey(shop.id), async () => {
+      await currentShop();
+      // A customer's first booking can commit while the reservation shutdown page is being built.
+      if (!previousBookings && await store.hasPreviousBookings(shop)) {
+        previousBookings = true;
+        if (release) dropped.push(release);
+        release = await prepareRelease();
+      }
+      await save();
+    });
+    if (parentListingPending(shop)) scheduleParentListing(shop.id);
     // Only releases older than the retained ones are removed; a failed cleanup is retried on the next release.
     if (dropped.length) {
       const kept = [shop.storefrontRelease!, ...shop.storefrontPrevious || []];
       await forEachConcurrent(storefrontGarbage(shop.id, kept, dropped), 4, async path => { await pageFiles.remove(path).catch(error => console.warn(`Storefront ${shop.id}: could not delete ${path}`, error)); });
     }
+  }
+  function scheduleParentListing(shopId: string) {
+    store.afterCommit(() => {
+      logs.run(shopId, () => { void syncParentListing(store, shopId).catch(reportError); }, "sync_parent_listing");
+    });
   }
   // Shops without a release from the current generator are rebuilt by the background loop; failures back off.
   const storefrontRetry = new Map<string, { at: number; delay: number }>();
@@ -565,6 +755,7 @@ export function createApp(
     if (retry && retry.at > Date.now()) return;
     try { await savePublicShop(shop); }
     catch (error) {
+      if ((error as { status?: number })?.status === 409) throw error;
       const delay = Math.min((retry?.delay || 30000) * 2, 3600000);
       storefrontRetry.set(shop.id, { at: Date.now() + delay, delay });
       throw error;
@@ -581,8 +772,9 @@ export function createApp(
     if (!chat) return plan;
     const reply = chat.messages.find(message => message.role === "assistant" && message.requestId === plan.chat!.requestId);
     if (!reply) return plan;
-    const facts = initialInterviewFacts(chat.messages.filter(message => message.sequence <= reply.sequence));
+    const facts = initialInterviewFacts(chat.messages.filter(message => message.sequence <= reply.sequence), { industry: shop.draft?.industry });
     let config = plan.config;
+    if (facts.reservationsEnabled !== undefined) config = { ...config, reservationsEnabled: facts.reservationsEnabled };
     if (facts.articles) config = { ...config, appearance: { accent: "sage", layout: "standard", imageUrl: "", ...config.appearance, articles: facts.articles } };
     config = initialIntroductionPages(config, facts.introductions);
     return JSON.stringify(config) === JSON.stringify(plan.config) ? plan : { ...plan, config, summary: planSummary(null, config) };
@@ -595,7 +787,7 @@ export function createApp(
     const required = new Set(wholeFrame ? [...frameIds(input.before), ...frameIds(input.after)] : [...visibleIds(input.before), ...visibleIds(input.after), ...(!pageId ? input.preview?.fixtures?.posts.flatMap(post => postImageIds(post.body)) || [] : [])]);
     const renderImages = { ...cache, ...Object.fromEntries(input.images.filter(image => required.has(image.id)).map(image => [image.id, { mimeType: image.mimeType, data: image.data }])) };
     const ids = [...required].filter(id => !renderImages[id]);
-    const token = !store.memory && ids.length ? await ownerToken(shop) || fail(503, tr("店主の Google 再接続が必要です")) : "";
+    const token = ids.length ? await fileToken(shop) : "";
     await forEachConcurrent(ids, 4, async id => { currentAiSignal()?.throwIfAborted();renderImages[id] = await readMenuImage(store, shop, id, crmFiles, token, "display"); });
     Object.assign(cache, renderImages);
     return (intelligence.visualReview || reviewRenderedVisual)({ ...input, renderImages });
@@ -612,9 +804,10 @@ export function createApp(
       await store.put("judgeMail", id, { id, shopId: shop.id, owner: shop.owner, to: data.to || "", ...(data.cc?.length ? { cc: data.cc } : {}), subject: data.subject || "", body: data.body || "", at: new Date().toISOString() } satisfies JudgeMail);
       return;
     }
-    if (!shop.google) {
+    if (fictionalDemo && type === "mail") return;
+    if (type === "posts" && !connection(shop)) {
       // Keep the intent visible as a blocked integration instead of silently discarding it.
-      if (!store.memory) store.afterCommit(() => { void integration.recordBlocked({ shop, type: type === "mail" ? "mail" : "drive", ...(data.mailKind ? { mailKind: data.mailKind } : {}) }).catch(reportError); });
+      if (!store.memory) store.afterCommit(() => { void integration.recordBlocked({ shop, type: "drive", ...(data.mailKind ? { mailKind: data.mailKind } : {}) }).catch(reportError); });
       return;
     }
     if(await store.get("job",id))return;
@@ -631,9 +824,8 @@ export function createApp(
     });
   }
   async function flushJobs(shop: Shop, type: Job["type"]) {
-    if (!shop.google) return;
-    const token = await ownerToken(shop);
-    if (!token) return;
+    if (type === "posts" && !connection(shop) || type === "mail" && !await mailReady(shop)) return;
+    const token = await fileToken(shop);
     // Delivery state is informational: a failed save must not change whether mail is resent or stop later jobs.
     const markDelivery = async (id: string | undefined, delivery: NonNullable<InquiryInteraction["delivery"]>, to?: string) => {
       if (!id) return;
@@ -683,7 +875,7 @@ export function createApp(
             }
             const attachments = await Promise.all((job.attachments || []).map(async file => ({ name: file.name, mimeType: file.mimeType, data: await readAttachment(crmFiles, shop, token, file) })));
             attachmentsRead = true;
-            await sendMail(token, to, job.subject!, job.body!, job.cc, attachments);
+            await mailForShop(shop, to, job.subject!, job.body!, job.cc, attachments);
             await markDelivery(job.inquiryInteractionId, "sent", to);
           }
           job.terminalReason = "sent";
@@ -718,7 +910,7 @@ export function createApp(
       });
     }
   }
-  // File exports mutate Drive IDs also used by publication, so their callers
+  // File exports mutate object IDs also used by publication, so their callers
   // retain the configuration lock. Delivery never runs file-export jobs.
   const flushFiles = (shop: Shop) => flushJobs(shop, "posts");
   /** Scheduled runs also queue reminders and opening alerts. Failing to queue them must never hold back mail already waiting. */
@@ -812,7 +1004,7 @@ export function createApp(
           tr("{0} 様\n{1}\n支払額: {2}\nお得な空き枠からのご予約が確定しました。\n返金条件（お支払い額に対して）: {3}", recipient.name, visit, money(transfer.price), policyText(transfer.policy)), []);
         await notify(shop, config, config.notificationEmail, tr("{0} 代わりの予約が入りました", config.name),
           tr("{0}\n{1} 様 → {2} 様\n支払額: {3}（新しい支払いと同額を元の予約者へ返金。お店の受取総額は変わりません）", visit, transfer.sellerName, recipient.name, money(transfer.price)), [shop.owner]);
-        // Booking operations never wait for Drive/configuration work. Keep the
+        // Booking operations never wait for file/configuration work. Keep the
         // history intent in the same transaction as the notices; apply it later
         // under the configuration lock so publication cannot overwrite it.
         await store.put("transferHistory", transfer.id, { shopId: shop.id, entry: { at: entry?.at || new Date().toISOString(), summary: tr("キャンセル枠の予約が成立：{0} {1}（{2} 様 → {3} 様、{4}を支払い・同額を返金）", shopWhen(config, booking.start), bookingMenuName(config, booking), transfer.sellerName, recipient.name, money(transfer.price)) } });
@@ -845,7 +1037,7 @@ export function createApp(
     const listed = await transfers.active(c.shopId, c.booking.id);
     if (listed) return { ...listed.unsold, transfer: { id: listed.id, price: listed.price, deadline: listed.deadline } };
     const quote = refundQuote(p.amount, c.booking.start, at, p.policy, "customer");
-    const { terms } = bookingTransferable(config, c.booking) ? await transfers.quote(c, at) : {};
+    const { terms } = reservationsEnabled(config) && bookingTransferable(config, c.booking) ? await transfers.quote(c, at) : {};
     return { ...quote, ...(terms ? { transfer: { price: terms.price, deadline: terms.deadline } } : {}) };
   }
   const transferCheckoutView = (t: Transfer) => ({ id: t.id, phase: t.buyer?.phase || "expired", expires: t.buyer?.expires || 0, approvalUrl: t.buyer?.phase === "awaiting_approval" ? t.buyer.approvalUrl : undefined, review: !!t.buyer?.review, amount: t.price, currency: t.currency });
@@ -874,7 +1066,7 @@ export function createApp(
     },
     notifyOwner: async (shop, subject, body) => {
       if (shop.judge) return;
-      if (!shop.google) throw new Error(tr("店主の Google 再接続が必要です"));
+
       const config = shop.published;
       const cc = config?.notificationEmail && config.notificationEmail.toLowerCase() !== shop.owner.toLowerCase() ? [config.notificationEmail] : undefined;
       await enqueue(shop, "mail", { to: shop.owner, ...(cc ? { cc } : {}), subject, body });
@@ -921,7 +1113,8 @@ export function createApp(
     // Converts old publications and refreshes releases from an older generator.
     await ensureStorefront(fresh).catch(error => console.error(`Storefront ${fresh.id}: background release failed`, error));
   });
-  async function publishConfiguration(fresh: Shop, plan: Plan, publication = fresh.publication || (fresh.published ? "public" : "provisional"), menusOnly = false) {
+  async function publishConfiguration(fresh: Shop, plan: Plan, publication = fresh.publication || (fresh.published ? "public" : "provisional"), menusOnly = false, actor?: User, appliedTheme?: ThemeProposal) {
+    if (cloudFiles && fresh.google && !fresh.storage) fail(409, tr("既存のDriveファイルをCloud Storageへ移行してください。"));
     const timed = async <T,>(phase: string, work: () => Promise<T>): Promise<T> => {
       const started = Date.now();
       if (!store.memory) console.info(JSON.stringify({ event: "publication_phase", shopId: fresh.id, planId: plan.id, phase, state: "started" }));
@@ -931,9 +1124,10 @@ export function createApp(
     if (fresh.lastPublishedPlanId === plan.id) return { ok: true, url: `/s/${fresh.slug}` };
     if (plan.base !== fresh.revision) fail(409, tr("本番の内容が変わりました。最新の内容を読み直してください"));
     if (!plan.approved) fail(409, tr("先にプランを承認してください"));
-    if (publication === "public" && !bookableMenus(plan.config).length) fail(400, fresh.publication === "public" ? tr("公開中のお店には、予約できるメニューが1件以上必要です。") : tr("本番公開する前に、予約できるメニューを1件以上登録してください。"));
+    if (publication === "public") await assertPublicDesignDecided(fresh);
+    if (publication === "public" && !canPublishShop(plan.config)) fail(400, fresh.publication === "public" ? tr("公開中のお店には、予約できるメニューが1件以上必要です。") : tr("本番公開する前に、予約できるメニューを1件以上登録してください。"));
     if (
-      fresh.published && fresh.google &&
+      fresh.published && connection(fresh) &&
       !fresh.publishingPlanId &&
       JSON.stringify(plan.source) !==
         JSON.stringify(await effective(fresh))
@@ -944,6 +1138,7 @@ export function createApp(
       );
     if (fresh.publishingPlanId && fresh.publishingPlanId !== plan.id)
       fail(409, tr("公開中のプランを先に完了してください"));
+    if (isSalon(plan.config.industry) && actor?.authMethod === "owner-email") fail(403, tr("サロンの公開にはGoogleログインが必要です。"));
     await validateMenuImages(store, fresh, plan.config);
     const history = [
       ...fresh.history,
@@ -955,17 +1150,16 @@ export function createApp(
     ];
     // Operational saves (menus, hours, staff…) leave the design untouched and must not consume version slots.
     const designChanged = !fresh.published || !sameDesign(fresh.published, plan.config);
-    const token = await ownerToken(fresh);
-    const versions = token ? driveDesignVersions(token) : demoDesignVersions(store);
-    if (!demoEnabled() || token) {
-      if (!token) fail(503, tr("店主の Google 再接続が必要です"));
+    const token = await fileToken(fresh);
+    const versions = designVersions(fresh, token);
+    if (cloudFiles || token) {
       fresh.publishingPlanId = plan.id;
       await store.saveShop(fresh);
       try {
-        fresh.google = await provisionShop(fresh, plan.config, token);
+        await provisionShop(fresh, plan.config, token);
         await store.saveShop(fresh);
         if (designChanged) await timed("backup", () => preserveDesignVersion(fresh, plan.id, versions, async () => store.saveShop(fresh)));
-        await timed("drive", async () => syncConfig(
+        await timed("storage", async () => syncConfig(
           { ...fresh, history },
           plan.config,
           token,
@@ -975,7 +1169,7 @@ export function createApp(
         ));
       } catch (error) {
         fresh.publishingError =
-          error instanceof Error ? error.message : tr("Google 連携エラー");
+          error instanceof Error ? error.message : tr("保存処理のエラー");
         await store.saveShop(fresh);
         reportError(error);
         fail(
@@ -997,7 +1191,7 @@ export function createApp(
     fresh.revision++;
     fresh.lastPublishedPlanId = plan.id;
     retireDesignVersions(fresh);
-    await timed("storefront", () => savePublicShop(fresh));
+    await timed("storefront", () => savePublicShop(fresh, appliedTheme));
     await pruneDesignVersions(fresh, versions, async () => store.saveShop(fresh)).catch(reportError);
     if (!menusOnly && (!plan.scope || plan.scope.kind === "shared" || plan.scope.kind === "theme" || plan.scope.kind === "content")) await enqueue(fresh, "posts");
     // The public release and the complete design snapshot are committed. Article exports retry in the durable worker.
@@ -1017,6 +1211,7 @@ export function createApp(
     if (rate.size > 10000) for (const [id, value] of rate) if (value.until <= now) rate.delete(id);
     return ++entry.n <= limit;
   };
+  const agentic = agenticSite({ fictionalDemo, bookings: shopId => store.bookings(shopId), allowed: telemetryAllowed });
   const limitTelemetry = (key: string) => {
     if (!telemetryAllowed(key, 240)) fail(429, tr("少し時間をおいてお試しください"));
   };
@@ -1259,7 +1454,7 @@ export function createApp(
       if ((path === "/policy" || path === "/terms") && host === appHost && (method === "GET" || method === "HEAD")) {
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         res.setHeader("Cache-Control", "no-cache");
-        res.end(method === "HEAD" ? undefined : renderLegal(path === "/policy" ? "policy" : "terms"));
+        res.end(method === "HEAD" ? undefined : renderLegal(path === "/policy" ? "policy" : "terms", cloudFiles));
         return;
       }
       // Judge shops disappear when judge access ends; a reset archives the previous shop.
@@ -1283,10 +1478,21 @@ export function createApp(
           : undefined;
       if (host !== appHost && !hosted) fail(404, tr("お店が見つかりません"));
       const publicHost = !!hosted;
+      if (await managedAi.handle(req, res, [publicHost ? `https://${host}` : origin(), ...(!publicHost && process.env.AGENT_PARENT_URL ? [new URL(process.env.AGENT_PARENT_URL).origin] : [])])) return;
       const ownerLogId = path.match(/^\/api\/shops\/([^/]+)(?:\/|$)/)?.[1];
       const publicLogSlug = path.match(/^\/(?:api\/public|s)\/([^/]+)(?:\/|$)/)?.[1];
       const logShop = hosted || allShops.find(shop => ownerLogId ? shop.id === ownerLogId : !!publicLogSlug && shop.slug === publicLogSlug && !!shop.published);
       if (logShop) logs.bind(logShop.id);
+      // A shop's agent bundle and read-only MCP server. Public, and answered
+      // before any session is read: other origins fetch these without credentials.
+      const agentRoute = agentic.route(path, publicHost);
+      if (agentRoute) {
+        const agentShop = publicHost ? hosted : allShops.find(shop => shop.slug === agentRoute.slug);
+        if (agentShop?.published && supportsShopAgent(agentShop.published) && agentShop.publication !== "provisional")
+          return await agentic.handle(req, res, { id: agentShop.id, slug: agentShop.slug, config: translationFor(agentShop.id)?.config || agentShop.published }, agentRoute, publicHost ? { origin: `https://${host}`, base: "" } : appSite(origin(), agentShop.slug));
+        // On a shop's own host these paths may belong to its other pages; under /s/<slug> nothing else lives here.
+        if (!publicHost) return json(res, { error: tr("見つかりません") }, 404);
+      }
       if (path === "/phone/incoming" && method === "POST") {
         const params = await formBody(req);
         const credentials = twilioCredentials();
@@ -1392,12 +1598,12 @@ export function createApp(
         aiUsage.enterWith({ charge: () => chargeJudge(user.email) });
       }
       // A shop published before static releases is converted once; repeated failures wait for the backoff instead of rebuilding per request.
-      const firstStorefront = async (id: string) => {
+      const firstStorefront = async (id: string, requiredPage?: string) => {
         if ((storefrontRetry.get(id)?.at || 0) > Date.now()) { res.setHeader("Retry-After", "60"); fail(503, tr("公開ページを読み込めません。しばらくしてからお試しください。")); }
         const shop = await store.locked(id, async () => {
           const current = await store.shop(id) || fail(404, tr("お店がありません"));
           assertStorefrontAccess(current);
-          if (!current.storefrontRelease) await ensureStorefront(current);
+          if (!current.storefrontRelease || (requiredPage && !current.storefrontRelease.paths.includes(requiredPage))) await ensureStorefront(current);
           return current;
         });
         if (!shop.storefrontRelease) { res.setHeader("Retry-After", "60"); fail(503, tr("公開ページを読み込めません。しばらくしてからお試しください。")); }
@@ -1443,6 +1649,21 @@ export function createApp(
         res.end(method === "HEAD" ? undefined : JSON.stringify({ ok: true }));
         return;
       }
+      if (cloudFiles && path === "/api/platform/invitations" && method === "POST" && !publicHost) {
+        const secret = process.env.PARENT_INTEGRATION_SECRET || "";
+        if (secret.length < 32 || !secretMatches(String(req.headers.authorization || ""), `Bearer ${secret}`)) fail(403, tr("招待元を確認できません。"));
+        const invitation = z.object({ email: z.email(), name: z.string().min(1).max(100), industry: z.enum(["restaurant", "other", "nail", "hair"]), senderEmail: z.email().optional() }).parse(await body(req, 2000));
+        if (isSalon(invitation.industry)) return json(res, await ownerLogin.inviteSalon(invitation, origin(), req.socket.remoteAddress || "unknown", invitation.senderEmail));
+        return json(res, await ownerLogin.request(invitation, origin(), req.socket.remoteAddress || "unknown", true, invitation.senderEmail));
+      }
+      if (cloudFiles && ["/api/owner-login", "/api/owner-login/info", "/api/owner-login/verify"].includes(path) && method === "POST" && !publicHost) {
+        const input = await body(req, 2000);
+        if (path === "/api/owner-login") return json(res, await ownerLogin.request(input, origin(), req.socket.remoteAddress || "unknown"));
+        if (path === "/api/owner-login/info") return json(res, await ownerLogin.info(input, origin()));
+        const owner = await ownerLogin.verify(input, origin());
+        await login(store, res, owner);
+        return json(res, { ok: true, redirectTo: "/" });
+      }
       if (path === "/api/session" && method === "GET") {
         const provider = await currentProvider();
         const judgeOwner = !publicHost ? await savedJudgeOwner() : undefined;
@@ -1453,6 +1674,7 @@ export function createApp(
                 email: user.email,
                 name: user.name,
                 role: user.role,
+                ...(user.authMethod === "owner-email" ? { authMethod: user.authMethod } : {}),
                 shopId: user.shopId,
                 ...(user.role === "owner" && user.legacyNotes ? { legacyNotes: true } : {}),
                 ...(user.role === "owner" && user.accessPending ? { accessPending: true } : {}),
@@ -1461,6 +1683,7 @@ export function createApp(
               }
             : null,
           demo: demoEnabled(),
+          fileStorage: cloudFiles ? "gcs" : "drive",
           aiName: provider === "openai" ? "GPT" : "Gemini",
           hosted: hosted?.slug,
           invite: accessPasswordEnabled(),
@@ -1471,6 +1694,7 @@ export function createApp(
         });
       }
       if (path === "/api/legacy-notes/check" && method === "POST" && !publicHost) {
+        if (cloudFiles) return json(res, { error: tr("旧ノートの引き継ぎ確認は不要です。ログインし直してください。") }, 410);
         if (user?.role !== "owner") fail(403, tr("店主としてログインしてください"));
         const saved = await store.get<User>("user", user.email);
         if (!saved?.refreshToken) fail(403, tr("Google のアクセス権を再承認してください"));
@@ -1516,7 +1740,8 @@ export function createApp(
         }
         await login(store, res, ticket.user);
         await customerLoginLog(ticket.user);
-        return redirect(res, `${publicHost ? "/" : `/s/${ticket.slug}`}?pane=mine`);
+        const shop = ticket.user.shopId ? await store.shop(ticket.user.shopId) : undefined;
+        return redirect(res, `${publicHost ? "/" : `/s/${ticket.slug}`}?pane=${customerStartPane(shop?.published, shop && await store.hasPreviousBookings(shop))}`);
       }
       const staffLogin = path.match(/^\/api\/staff-login\/([^/]+)$/);
       if (staffLogin && method === "GET" && !publicHost) {
@@ -1581,7 +1806,8 @@ export function createApp(
                   "openid",
                   "email",
                   "profile",
-                  "https://www.googleapis.com/auth/drive.file",
+
+                  ...(cloudFiles ? [] : ["https://www.googleapis.com/auth/drive.file"]),
                   "https://www.googleapis.com/auth/gmail.send",
                   calendarScope,
                 ],
@@ -1694,15 +1920,25 @@ export function createApp(
           if (!u.refreshToken || !u.calendarRefreshToken)
             fail(400, tr("Google のアクセス権を再承認してください"));
           if (existing?.legacyNotesSkipped) u.legacyNotesSkipped = true;
-          u.legacyNotes = !u.legacyNotesSkipped && await hasLegacyNotes(tokens.access_token || "");
+          u.legacyNotes = !cloudFiles && !u.legacyNotesSkipped && await hasLegacyNotes(tokens.access_token || "");
           // Do not create an empty shop just because an existing note user signed in.
           // While sign-up is invitation-only, a new owner first enters the invitation password.
           const existingShop = allShops.find((s) => s.owner === email);
-          if (!existingShop && !u.legacyNotes && accessPasswordEnabled()) u.accessPending = true;
+          const invited = await store.get<{ email: string; name: string; industry: "nail" | "hair"; origin: string; expires: number }>("ownerGoogleInvitation", digest(email));
+          const googleInvitation = invited?.email === email && invited.origin === origin() && invited.expires > Date.now() && isSalon(invited.industry) ? invited : undefined;
+          if (!existingShop && !u.legacyNotes && accessPasswordEnabled() && !googleInvitation) u.accessPending = true;
           const own = existingShop
             || (!u.legacyNotes && !u.accessPending ? await store.createShop(email, regionForRequest(req)) : undefined);
           u.shopId = own?.id;
+          if (own && !existingShop && googleInvitation) await store.locked(own.id, async () => {
+            const fresh = await store.shop(own.id);
+            if (fresh && !fresh.published && !fresh.draft) {
+              fresh.draft = { ...emptyShop(email), industry: googleInvitation.industry, name: googleInvitation.name, description: "", address: "" };
+              await store.saveShop(fresh);
+            }
+          });
           await store.put("user", email, u);
+          if (googleInvitation) await store.delete("ownerGoogleInvitation", digest(email));
           if (own?.published && !u.legacyNotes) await store.locked(own.id, async () => {
             const current = await store.shop(own.id);
             if (current?.published && !isArchivedShop(current)) await connectOwnerCalendar(store, current, current.published);
@@ -1727,12 +1963,8 @@ export function createApp(
         if (!pending.shopId && u.legacyNotes) {
           return redirect(res, "/settings/migration");
         }
-        return redirect(
-          res,
-          pending.shopId
-            ? `/s/${(await store.shop(pending.shopId))!.slug}?pane=mine`
-            : "/",
-        );
+        const customerShop = pending.shopId ? await store.shop(pending.shopId) : undefined;
+        return redirect(res, customerShop ? `/s/${customerShop.slug}?pane=${customerStartPane(customerShop.published, await store.hasPreviousBookings(customerShop))}` : "/");
       }
       const secureCookie = origin().startsWith("https:") ? "; Secure" : "";
       const restoreJudgeOwner = async () => {
@@ -1802,7 +2034,7 @@ export function createApp(
           const usage = await store.get<JudgeUsage>("judgeUsage", user.email);
           const line = own.judge && judgePhoneSettings(getLocale());
           const phone = line && user.role === "owner" && own.owner === user.email && { number: line.twilioNumber, pin: judgePhonePin(own.id) };
-          return json(res, { until: judgeUntil()!.toISOString(), aiUsed: usage?.count || 0, aiLimit: judgeAiLimit(), storage: !!await store.ownerToken(own), shopId: own.id, slug: own.slug, published: !!own.published, ...(phone ? { phone } : {}) });
+          return json(res, { until: judgeUntil()!.toISOString(), aiUsed: usage?.count || 0, aiLimit: judgeAiLimit(), storage: cloudFiles ? !!own.storage || store.memory || !!process.env.SHOP_FILES_BUCKET || !!process.env.STOREFRONT_BUCKET : !!await store.ownerToken(own), shopId: own.id, slug: own.slug, published: !!own.published, ...(phone ? { phone } : {}) });
         }
         if (path === "/api/judge/mails" && method === "GET") {
           const mails = (await store.entries<JudgeMail>("judgeMail")).map(entry => entry.value).filter(mail => mail.shopId === own.id && mail.owner === user.email);
@@ -1824,29 +2056,35 @@ export function createApp(
             if (done && done.email !== user.email) fail(409, tr("処理IDが重複しています"));
             const saved = await store.get<User>("user", user.email) || fail(403, tr("審査員としてログインしてください"));
             if (!done) {
-              const day = new Date().toISOString().slice(0, 10);
+              const previous = saved.shopId ? await store.get<Shop>("shop", saved.shopId) : undefined;
+              // The daily limit follows the shop's calendar day, not UTC.
+              const day = dateIn(new Date(), regionOf(previous?.published).timeZone);
               const usage = await store.get<JudgeUsage>("judgeUsage", user.email) || { email: user.email, count: 0 };
               const resets = usage.resets?.day === day ? usage.resets.count : 0;
-              if (resets >= 20) fail(429, tr("本日の初期化回数の上限に達しました"));
-              const previous = saved.shopId ? await store.shop(saved.shopId) : undefined;
-              await store.put("judgeUsage", user.email, { ...usage, resets: { day, count: resets + 1 } });
-              if (previous && !previous.judge?.archivedAt) {
+              if (previous) {
                 await store.locked(previous.id, () => store.locked(bookingLockKey(previous.id), () => store.locked(mailLockKey(previous.id), async () => {
-                  const fresh = (await store.shop(previous.id))!;
-                  const token = await store.ownerToken(fresh);
-                  if (fresh.google && token) await trashFile(token, fresh.google.folderId);
+                  const fresh = (await store.get<Shop>("shop", previous.id))!;
+                  if (!fresh.judge?.archivedAt) {
+                    if (resets >= 20) fail(429, tr("本日の初期化回数の上限に達しました"));
+                    await store.transaction(async () => {
+                      await store.put("judgeUsage", user.email, { ...usage, resets: { day, count: resets + 1 } });
+                      await store.saveShop({ ...fresh, owner: `${user.email}#archived-${fresh.id}`, judge: { ...fresh.judge!, archivedAt: new Date().toISOString() } });
+                    });
+                  }
+                  if (cloudFiles) await fileStorage.removeShop(fresh);
+                  else if (fresh.google) await trashFile(await fileToken(fresh), fresh.google.folderId);
                   for (const mail of await store.entries<JudgeMail>("judgeMail")) if (mail.value.shopId === fresh.id) await store.delete("judgeMail", mail.id);
                   for (const entry of await store.entries<{ user: User }>("session"))
                     if (entry.value.user?.shopId === fresh.id && isJudgeCustomerEmail(entry.value.user.email)) await store.delete("session", entry.id);
                   await store.delete("judgePhone", fresh.id);
-                  // Keep the old records for audit, but detach them from the judge so a new shop is created.
-                  await store.saveShop({ ...fresh, owner: `${user.email}#archived-${fresh.id}`, judge: { ...fresh.judge!, archivedAt: new Date().toISOString() } });
                 })));
               }
               const shop = await store.createShop(user.email, regionForRequest(req, localeForRequest(req)));
               if (!shop.judge) { shop.judge = { createdAt: new Date().toISOString() }; await store.saveShop(shop); }
-              await store.put("user", user.email, { ...saved, shopId: shop.id });
-              await store.put("judgeReset", input.requestId, { shopId: shop.id, email: user.email });
+              await store.transaction(async () => {
+                await store.put("user", user.email, { ...saved, shopId: shop.id });
+                await store.put("judgeReset", input.requestId, { shopId: shop.id, email: user.email });
+              });
             }
             const updated = await store.get<User>("user", user.email);
             const old = cookie(req, "gemihub_session");
@@ -1865,7 +2103,7 @@ export function createApp(
           const verifier = randomBytes(48).toString("base64url");
           await store.put("oauth", digest(state), { verifier, locale: getLocale(), adminDemo: true, email: user.email, returnHost: appHost, expires: Date.now() + 600000 });
           res.setHeader("Set-Cookie", `gemihub_oauth=${state}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600${secureCookie}`);
-          return redirect(res, oauth().generateAuthUrl({ access_type: "offline", prompt: "consent select_account", scope: ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file", calendarScope], state, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" as never }));
+          return redirect(res, oauth().generateAuthUrl({ access_type: "offline", prompt: "consent select_account", scope: ["openid", "email", "profile", ...(cloudFiles ? [] : ["https://www.googleapis.com/auth/drive.file"]), calendarScope], state, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" as never }));
         }
         if (path === "/api/admin/status" && method === "GET") {
           const connection = await store.get<DemoGoogle>("demoGoogle", "current");
@@ -1946,10 +2184,16 @@ export function createApp(
       if (path === "/api/shop-reset" && method === "POST" && !publicHost) {
         if (user?.role !== "owner" || user.judge || user.accessPending) fail(403, tr("店主のみ利用できます"));
         const input = z.object({ shopId: z.uuid() }).parse(await body(req));
-        return json(res, await resetShop(store, user.email, input.shopId));
+        const result = await resetShop(store, user.email, input.shopId);
+        if (process.env.GEMIHUB_HYBRID_DEMO === "true") {
+          const previous = await store.get<Shop>("shop", input.shopId);
+          return json(res, { ...result, town: previous?.archivedAt ? await removeFromParent(previous) : "skipped" });
+        }
+        scheduleParentListing(input.shopId);
+        return json(res, result);
       }
       if (path === "/api/workspace" && method === "GET" && !publicHost) {
-        if (!user) fail(401, tr("Google アカウントでログインしてください"));
+        if (!user) fail(401, tr("ログインしてください"));
         const shops = [];
         for (const shop of allShops)
           if (await operator(user, shop)) shops.push(shop);
@@ -1968,6 +2212,8 @@ export function createApp(
               domainConnection,
               domainAddress: process.env.CUSTOM_DOMAIN_ADDRESS || domainSettings?.address || domainConnection?.address || "",
               isOwner: user.email === shop.owner,
+              fileStorage: cloudFiles ? "gcs" : "drive",
+              mailManagedByOperator: operatorMailReady(),
               bookings: await store.bookings(shop.id),
               paymentCheckouts: (await store.list<Checkout>("checkout")).filter(c => c.shopId === shop.id && ["creating", "awaiting_approval", "capturing", "captured"].includes(c.phase)).map(c => ({ ...checkoutView(c), customer: c.customer, name: c.booking.name })),
               transferListings: transferHistory.filter(item => item.phase === "listed"),
@@ -2082,8 +2328,7 @@ export function createApp(
             const fresh = await store.shop(shop.id) || fail(404, tr("お店がありません"));
             await assertOperator(user, fresh);
             return writeInquiry(store, fresh, user!.email, inquiryWrite[1], inquiryWrite[2] || "create", input, async (mail, id) => {
-              // Other mail is dropped without Google; a reply must fail visibly, and this rolls back its record.
-              if (!fresh.google && !fresh.judge && !store.memory) fail(503, tr("店主の Google 再接続が必要です"));
+              // Preserve delivery intent when the Gmail service is temporarily unavailable.
               await enqueue(fresh, "mail", mail, id);
             });
           });
@@ -2261,7 +2506,7 @@ export function createApp(
             await store.transaction(async () => {
               await store.saveBooking(b);
               await syncCouponUse(store, b);
-              await notify(fresh, config, b.phone ? config.notificationEmail : b.customer, tr("予約の状態が変更されました"), tr("{0} 様\n予約: {1}\n状態: {2}", b.name, b.start, b.status));
+              await notify(fresh, config, bookingContactEmail(b) || config.notificationEmail, tr("予約の状態が変更されました"), tr("{0} 様\n予約: {1}\n状態: {2}", b.name, b.start, b.status));
             });
             return { ok: true };
           });
@@ -2332,6 +2577,10 @@ export function createApp(
           fail(404, tr("見つかりません"));
         }
         // These reads must stay available while a model call holds the shop write lock.
+        if (action === "theme-proposal" && method === "GET") {
+          assertOwner(user, shop);
+          return json(res, themeProposalView(await themeProposalFor(shop.id, url.searchParams.get("plan"))));
+        }
         if (action === "conversations" && method === "GET") return json(res, { email: user!.email, conversations: await conversations(store, shop, user!.email) });
         const visualProgress = action.match(/^visual\/([^/]+)\/progress$/);
         if (visualProgress && method === "GET") {
@@ -2383,7 +2632,7 @@ export function createApp(
         const settingsAi = action.match(/^live-settings\/(basic|menus|staff|hours|rules)\/ai$/);
         if (settingsAi && method === "POST") {
           assertOwner(user, shop);
-          const section = settingsAi[1] as LiveSection;
+          const section = settingsAi[1] as AiSection;
           const input = z.object({ note: z.string().trim().min(1).max(12000), value: z.unknown(), requestId: z.uuid() }).parse(await body(req, 250000));
           const id = digest(`${shop.id}:${user!.email}:${section}:${input.requestId}`);
           return await store.locked(`settings-ai:${id}`, async () => {
@@ -2403,7 +2652,11 @@ export function createApp(
             const proposed = await (intelligence.settings || proposeSettings)(section, current, input.note);
             const config = updateLiveValue(current, section, proposed.value);
             if (section === "basic" && (["region", "notificationEmail", "map"] as const).some(key => !same(current[key], config[key]))) fail(400, tr("設定案を作成できませんでした。メモの内容を具体的にして、もう一度お試しください。"));
-            const proposal = { ...proposed, value: liveValue(config, section), changes: settingsChanges(current, config, section) };
+            // Older menu editors accept only a service array in their proposal.
+            const legacyMenus = section === "menus" && Array.isArray(input.value);
+            const value = legacyMenus ? config.menus : liveValue(config, section);
+            const changes = settingsChanges(current, legacyMenus ? { ...current, menus: config.menus } : config, section);
+            const proposal = { ...proposed, value, changes };
             await store.put("settingsAiProposal", id, { shopId: shop.id, hash, proposal, expires: Date.now() + 3600000 });
             return json(res, proposal);
           });
@@ -2436,10 +2689,10 @@ export function createApp(
           return await store.locked(`image-generation:${shop.id}:${input.requestId}`, async () => {
             const fresh = await store.locked(shop.id, async () => {
               const current = (await store.shop(shop.id))!; assertOwner(user, current);
-              if (!store.memory && !current.google) { const token = await ownerToken(current) || fail(503, tr("店主の Google 再接続が必要です")); current.google = await provisionShop(current, current.draft || sample, token); await store.saveShop(current); }
+              if (!store.memory && !connection(current)) { const token = await fileToken(current); await provisionShop(current, current.draft || sample, token); await store.saveShop(current); }
               return current;
             });
-            const token = store.memory ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です"));
+            const token = await fileToken(fresh);
             return json(res, await generateLibraryImage(store, fresh, input, crmFiles, token, intelligence.generateImage || generateImage));
           });
         }
@@ -2465,7 +2718,7 @@ export function createApp(
               return {fresh,config,chat,previous};
             });
             if(prepared.previous)return json(res,{...prepared.previous,conversationId:prepared.chat.id});
-            const context=await articleToolContext(store,prepared.fresh,prepared.config,wikiPaths(input.instruction),crmFiles,store.memory?"":await ownerToken(prepared.fresh)||fail(503,tr("店主のGoogle再接続が必要です")));
+            const context=await articleToolContext(store,prepared.fresh,prepared.config,wikiPaths(input.instruction),crmFiles,await fileToken(prepared.fresh));
             const result=await intelligence.proposeArticle(input.instruction,input.source,input.title,useDemoAi(),{...context,messages:conversationContext(prepared.chat)});
             const parsed=z.object({title:z.string().min(1).max(160),excerpt:z.string().max(300),body:z.string().min(1).max(20000)}).parse(result);
             for(const imageId of postImageIds(parsed.body))if(!context.files.some(file=>file.imageId===imageId))fail(400,tr("参照できない画像が記事に含まれています"));
@@ -2480,7 +2733,7 @@ export function createApp(
         if ((action === "posts/drafts" || draftPostId) && method === "POST") {
           assertOwner(user, shop);
           const input = z.object({ content: articleInputSchema, requestId: z.uuid(), version: z.number().int().positive().optional() }).parse(await body(req));
-          // Drive export holds the configuration lock; private drafts have a separate, short write lock.
+          // Storage export holds the configuration lock; private drafts have a separate, short write lock.
           return await store.locked(postLockKey(shop.id), async () => {
             const fresh = await store.shop(shop.id) || fail(404, tr("お店がありません"));
             assertOwner(user, fresh);
@@ -2508,7 +2761,7 @@ export function createApp(
               await store.put("postDraftSave", requestId, { hash, postId: post.id, version: post.version });
               await enqueue(fresh, "posts", { postId: post.id });
             });
-            // The existing durable worker retries this job; neither AI nor Drive is on the save path.
+            // The existing durable worker retries this job; neither AI nor file storage is on the save path.
             return json(res, post);
           });
         }
@@ -2571,7 +2824,7 @@ export function createApp(
               const previous = original.themeRunId ? await store.get<ThemeRun>("initialThemeRun", original.themeRunId) : undefined;
               const chat = original.chat ? await readConversation(store, fresh, user!.email, original.chat.id) : undefined;
               const ids = [...new Set([...(previous?.imageIds || (chat ? await conversationImageIds(store, fresh, chat, []) : themeImageIds(original.config.appearance?.theme))), ...input.imageIds])];
-              const images = await readRequestImages(store, fresh, ids, crmFiles, store.memory || !ids.length ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です")));
+              const images = await readRequestImages(store, fresh, ids, crmFiles, ids.length ? await fileToken(fresh) : "");
               const state = await store.get<ThemeRun>("initialThemeRun", id);
               const base = structuredClone(original.config);
               const request = `${previous?.request || (chat ? conversationContext(chat).map(m => `${m.role}: ${m.text}`).join("\n") : original.request || "")}\nCurrent accepted theme: ${JSON.stringify(original.config.appearance?.theme || null)}\nCorrection: ${withVisualConversation(input.instruction, input.messages)}`;
@@ -2612,7 +2865,7 @@ export function createApp(
               try {
                 const proposed = await withAiDeadline(visualGenerationTimeoutMs, async () => {
                   const current = input.revision ? validateVisualChange(visual.config, input.revision, input.target) : visual.config;
-                  const images = await readRequestImages(store, fresh, input.imageIds, crmFiles, store.memory || !input.imageIds.length ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です")));
+                  const images = await readRequestImages(store, fresh, input.imageIds, crmFiles, input.imageIds.length ? await fileToken(fresh) : "");
                   // Earlier requests are already in `revision`; repeating them as new work would apply relative changes twice.
                   const instruction = input.applied ? `Already applied to the current draft; do not apply these again:\n${input.applied}\n\nNew request:\n${input.instruction}` : input.instruction;
                   const messages = input.messages ?? visual.messages ?? [];
@@ -2686,8 +2939,8 @@ export function createApp(
             let retained = (fresh.designVersions || []).slice(0, 10);
             if (fresh.published && target && retained.some(version => !hasCurrentDesignIndex(version))) {
               // Without a connection the older versions just stay unlisted for this screen; the history itself still loads.
-              const token = await ownerToken(fresh);
-              if (token || demoEnabled()) retained = await indexedDesignVersions(retained, token ? driveDesignVersions(token) : demoDesignVersions(store));
+              const token = await fileToken(fresh);
+              if (fresh.published) retained = await indexedDesignVersions(retained, designVersions(fresh, token));
             }
             const visible = fresh.published ? versionsFor(retained, fresh.published, target) : [];
             // A failed restore (even of the oldest retained version) still needs a visible retry action.
@@ -2704,29 +2957,29 @@ export function createApp(
           }
           if (action === "design-versions/restore/cancel" && method === "POST") {
             // An interrupted restore whose retry can never succeed (its archive or images are gone) must not keep
-            // bookings and editing paused. Cancelling re-applies the current production design to Drive, so
+            // bookings and editing paused. Cancelling re-applies the current production design to Cloud Storage, so
             // files a partial restore already wrote go back to what production still says.
             assertOwner(user, fresh);
             const input = z.object({ requestId: z.uuid() }).parse(await body(req));
             const pending = fresh.designRestore;
             if (!pending) return json(res, { ok: true });
             if (pending.requestId !== input.requestId) fail(409, tr("版履歴を読み直してからお試しください"));
-            const token = await ownerToken(fresh);
-            if (!token && !demoEnabled()) fail(503, tr("店主の Google 再接続が必要です"));
-            if (token && fresh.published) {
+            const token = await fileToken(fresh);
+
+            if (fresh.published && (cloudFiles || token)) {
               try {
-                fresh.google = await provisionShop(fresh, fresh.published, token);
+                await provisionShop(fresh, fresh.published, token);
                 await store.saveShop(fresh);
                 await syncConfig(fresh, fresh.published, token, async () => await store.saveShop(fresh), undefined, await menuImageSnapshot(store, fresh, fresh.published, crmFiles, token));
               } catch (error) {
-                fresh.publishingError = error instanceof Error ? error.message : tr("Google 連携エラー");
+                fresh.publishingError = error instanceof Error ? error.message : tr("保存処理のエラー");
                 await store.saveShop(fresh);
                 reportError(error);
                 fail(503, tr("復元を取り消せませんでした。Google の接続を確認してから、もう一度お試しください。"));
               }
             }
             // The publication did not advance: its provisional archive must not spend a history slot.
-            // Queue deletion with the cancellation so a failed Drive trash can be retried safely.
+            // Queue deletion with the cancellation so a failed file deletion can be retried safely.
             if (fresh.designBackupOperationId === `restore:${pending.requestId}`) {
               const backup = fresh.designVersions?.find(version => version.number === currentDesignPublication(fresh).number);
               if (backup) {
@@ -2739,7 +2992,7 @@ export function createApp(
             delete fresh.publishingPlanId;
             delete fresh.publishingError;
             await store.saveShop(fresh);
-            await pruneDesignVersions(fresh, token ? driveDesignVersions(token) : demoDesignVersions(store), async () => store.saveShop(fresh)).catch(reportError);
+            await pruneDesignVersions(fresh, designVersions(fresh, token), async () => store.saveShop(fresh)).catch(reportError);
             // Article exports held back while the restore was pending can run again.
             await enqueue(fresh, "posts");
             return json(res, { ok: true });
@@ -2756,9 +3009,9 @@ export function createApp(
               fail(409, tr("公開処理が完了してからお試しください"));
             if (!fresh.published || input.revision !== fresh.revision) fail(409, tr("本番の内容が変わりました。最新の内容を読み直してください"));
             const version = pending?.version || fresh.designVersions?.find(version => version.number === number) || fail(404, tr("版が見つかりません"));
-            const token = await ownerToken(fresh);
-            if (!token && !demoEnabled()) fail(503, tr("店主の Google 再接続が必要です"));
-            const versions = token ? driveDesignVersions(token) : demoDesignVersions(store);
+            const token = await fileToken(fresh);
+
+            const versions = designVersions(fresh, token);
             const timed = async <T,>(phase: string, work: () => Promise<T>): Promise<T> => {
               const started = Date.now();
               if (!store.memory) console.info(JSON.stringify({ event: "restoration_phase", shopId: fresh.id, requestId: input.requestId, target: targetKey(target), phase, state: "started" }));
@@ -2794,15 +3047,15 @@ export function createApp(
             await store.saveShop(fresh);
             try {
               await timed("backup", () => preserveDesignVersion(fresh, fresh.publishingPlanId!, versions, async () => store.saveShop(fresh), true));
-              if (token) {
+              if (fresh.published && (cloudFiles || token)) {
                 // Regenerate exports from the restored design plus today's operational settings,
                 // instead of copying archived files that also carry old menus/prices/hours.
-                fresh.google = await provisionShop(fresh, config, token);
+                await provisionShop(fresh, config, token);
                 await store.saveShop(fresh);
-                await timed("drive", async () => syncConfig({ ...fresh, history }, config, token, async () => await store.saveShop(fresh), target, await menuImageSnapshot(store, fresh, config, crmFiles, token)));
+                await timed("storage", async () => syncConfig({ ...fresh, history }, config, token, async () => await store.saveShop(fresh), target, await menuImageSnapshot(store, fresh, config, crmFiles, token)));
               }
             } catch (error) {
-              fresh.publishingError = error instanceof Error ? error.message : tr("Google 連携エラー");
+              fresh.publishingError = error instanceof Error ? error.message : tr("保存処理のエラー");
               await store.saveShop(fresh);
               reportError(error);
               fail(503, tr("復元を完了できませんでした。版履歴から同じ版の復元を再試行してください。処理中は予約受付を停止しています。"));
@@ -2827,8 +3080,30 @@ export function createApp(
           }
           if (action === "export" && method === "GET") {
             assertOwner(user, fresh);
-            const format = z.enum(["json", "csv"]).parse(url.searchParams.get("format") || "json");
+            const format = z.enum(["json", "csv", "zip"]).parse(url.searchParams.get("format") || "json");
             const table = z.enum(Object.keys(exportColumns) as [ExportTable, ...ExportTable[]]).parse(url.searchParams.get("table") || "bookings");
+            if (format === "zip") {
+              if (!cloudFiles) fail(400, "ZIP export requires Cloud Storage");
+              if (cloudFiles && fresh.google && !fresh.storage) fail(409, tr("既存のDriveファイルをCloud Storageへ移行してください。"));
+              const exported = await shopExport(store, fresh, user!.email);
+              const storedFiles = await fileStorage.entries(fresh);
+              const paths = new Map(Object.entries(fresh.storage?.artifactIds || {}).map(([path, id]) => [id, path]));
+              if (fresh.storage) { paths.set(fresh.storage.specId, "spec.md"); paths.set(fresh.storage.historyId, "history.md"); }
+              const entries = storedFiles.map(file => {
+                const safeName = (file.name || "file").replace(/[\\/:\x00-\x1f]/g, "_");
+                return { ...file, path: paths.get(file.id) || `files/${file.id}/${[".", ".."].includes(safeName) ? "file" : safeName}` };
+              });
+              async function* files() {
+                yield { name: "shop.json", data: JSON.stringify(exported, null, 2) };
+                yield { name: "files/index.json", data: JSON.stringify(entries, null, 2) };
+                for (const file of entries) yield { name: file.path, data: await fileStorage.read(fresh, file.id) };
+              }
+              res.setHeader("Content-Type", "application/zip");
+              res.setHeader("Content-Disposition", `attachment; filename="gemihub-${fresh.id.replace(/[^a-zA-Z0-9_-]/g, "_")}.zip"`);
+              res.setHeader("Cache-Control", "private, no-store");
+              await pipeline(Readable.from(zip(files())), res);
+              return;
+            }
             const content = format === "csv" ? exportCsv(await exportRows(store, fresh, table), exportColumns[table]) : JSON.stringify(await shopExport(store, fresh, user!.email), null, 2);
             const filename = `gemihub-${fresh.id.replace(/[^a-zA-Z0-9_-]/g, "_")}-${format === "csv" ? table + "-" : ""}${new Date().toISOString().slice(0, 10)}.${format}`;
             res.setHeader("Content-Type", format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8");
@@ -2841,11 +3116,11 @@ export function createApp(
           const libraryRoute = action.match(/^images(?:\/([a-f0-9]{64})(?:\/(rename|archive))?)?$/);
           if (libraryRoute && (method === "GET" || method === "POST")) {
             assertOwner(user, fresh);
-            const token = store.memory ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です"));
+            const token = await fileToken(fresh);
             if (action === "images" && method === "GET") return json(res, await listImages(store, fresh, fresh.published ? await effective(fresh) : fresh.draft));
             if (method === "POST" && action === "images") {
               const input = await body(req, 8 * 1024 * 1024);
-              if (!store.memory && !fresh.google) { fresh.google = await provisionShop(fresh, fresh.draft || sample, token); await store.saveShop(fresh); }
+              if (!store.memory && !connection(fresh)) { await provisionShop(fresh, fresh.draft || sample, token); await store.saveShop(fresh); }
               return json(res, await uploadMenuImage(store, fresh, input, crmFiles, token));
             }
             if (libraryRoute[1] && method === "POST" && libraryRoute[2]) {
@@ -2856,9 +3131,9 @@ export function createApp(
           }
           if (action === "menu-images" && method === "POST") {
             assertOwner(user, fresh);
-            const token = store.memory ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です"));
+            const token = await fileToken(fresh);
             const input = await body(req, 8 * 1024 * 1024);
-            if (!store.memory && !fresh.google) { fresh.google = await provisionShop(fresh, fresh.draft || sample, token); await store.saveShop(fresh); }
+            if (!store.memory && !connection(fresh)) { await provisionShop(fresh, fresh.draft || sample, token); await store.saveShop(fresh); }
             return json(res, await uploadMenuImage(store, fresh, input, crmFiles, token));
           }
           const staffPhotoRoute = action.match(/^staff-photo(?:\/images(?:\/([a-f0-9]{64}))?)?$/);
@@ -2866,7 +3141,7 @@ export function createApp(
             const assigned = (await staffAccounts(store, fresh)).find(account => account.email === user!.email) || fail(403, tr("担当スタッフの登録がありません"));
             const current = await effective(fresh);
             const staff = current.staff.find(staff => staff.id === assigned.staffId) || fail(403, tr("担当スタッフが削除されています"));
-            const token = store.memory ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です"));
+            const token = await fileToken(fresh);
             const choices = (await listImages(store, fresh, current)).filter(image => image.id === staff.imageId);
             for (const image of await store.entries<ImageUpload>("menuImageUpload")) {
               if (image.value.shopId === fresh.id && image.value.uploadedBy === user!.email && image.value.complete && !image.value.archived && !choices.some(choice => choice.id === image.id)) {
@@ -2894,7 +3169,7 @@ export function createApp(
             }
             fail(404, tr("見つかりません"));
           }
-          const liveSettings = action.match(/^live-settings\/(basic|menus|staff|hours|rules)$/);
+          const liveSettings = action.match(/^live-settings\/(basic|menus|staff|hours|rules|seating)$/);
           if (liveSettings && (method === "GET" || method === "POST")) {
             assertOwner(user, fresh);
             const section = liveSettings[1] as LiveSection;
@@ -2905,24 +3180,29 @@ export function createApp(
             const input = z.object({ value: z.unknown(), requestId: z.uuid() }).parse(await body(req));
             const id = digest(`${fresh.id}:${user!.email}:settings:${section}:${input.requestId}`);
             let plan = await store.get<Plan>("plan", id);
+            if (!plan && fresh.publishingPlanId) {
+              const pending = await store.get<Plan>("plan", fresh.publishingPlanId);
+              if (!pending || pending.settingsSection !== section || !same(liveValue(pending.config, section), liveValue(updateLiveValue(pending.source || pending.config, section, input.value), section))) fail(409, tr("公開中の内容を先に保存し直してください。"));
+              plan = pending;
+            }
             if (plan) {
               if (!same(liveValue(plan.config, section), liveValue(updateLiveValue(plan.source || plan.config, section, input.value), section))) fail(409, tr("保存する内容を確認し直してください"));
             } else {
               if (!fresh.published) fail(409, tr("先にお店の共通設定を反映してください"));
               const current = await effective(fresh);
               const config = updateLiveValue(current, section, input.value);
-              plan = { id, shopId: fresh.id, base: fresh.revision, config, source: current, summary: planSummary(current, config), approved: true, local: true, createdAt: Date.now(), checklist:checklist() };
+              plan = { id, shopId: fresh.id, base: fresh.revision, config, source: current, summary: planSummary(current, config), approved: true, local: true, settingsSection: section, createdAt: Date.now(), checklist:checklist() };
               if (!plan.summary.length) return json(res, { ok: true });
               await store.put("plan", id, plan);
             }
-            return json(res, await publishConfiguration(fresh, plan, undefined, section === "menus"));
+            return json(res, await publishConfiguration(fresh, plan, undefined, section === "menus", user));
           }
           if (action === "pages/create-with-ai" && method === "POST") {
             assertOwner(user, fresh);
             const input = z.object({ messages: z.array(messageSchema).min(1).max(40), mode: z.enum(["chat", "write"]), imageIds: requestImageIdsSchema.default([]) }).parse(await body(req, 500000));
             const config = fresh.published ? await effective(fresh) : fresh.draft || sample;
             const { name, industry, description, address } = config;
-            const images = await readRequestImages(store, fresh, input.imageIds, crmFiles, store.memory || !input.imageIds.length ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です")));
+            const images = await readRequestImages(store, fresh, input.imageIds, crmFiles, input.imageIds.length ? await fileToken(fresh) : "");
             const result = await (intelligence.createPage || createPageWithAI)(input.messages, { name, industry, description, address }, input.mode, images);
             validatePageImage(result.page, images);
             return json(res, z.object({ reply: z.string().min(1).max(4000), page: pageSchema.omit({ id: true }).nullable() }).parse(result));
@@ -3078,14 +3358,26 @@ export function createApp(
               fail(409, tr("お店の仕様が変わりました。現在の仕様を更新してください"));
             const config = fresh.published ? await effective(fresh) : fresh.draft || emptyShop(user!.email);
             if (input.hash && input.hash !== contentHash(config)) fail(409, tr("お店の仕様が変わりました。現在の仕様を更新してください"));
-            // Images attached earlier in this conversation stay visible to the AI, not only this message's.
+            // Keep earlier attachments available without downloading their pixels on every interview turn.
             const imageIds = await conversationImageIds(store, fresh, savedChat, input.imageIds);
             if (imageIds.length) assertOwner(user, fresh);
-            const images = await readRequestImages(store, fresh, imageIds, crmFiles, store.memory || !imageIds.length ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です")));
+            const availableImages = new Set(imageIds);
+            const loadedImages = new Map<string, RequestImage>();
+            let imageToken: string | undefined;
+            const loadImages = async (ids: string[]) => {
+              if (ids.some(id => !availableImages.has(id))) fail(404, tr("画像がありません"));
+              const missing = ids.filter(id => !loadedImages.has(id));
+              if (missing.length) {
+                imageToken ??= await fileToken(fresh);
+                for (const image of await readRequestImages(store, fresh, missing, crmFiles, imageToken)) loadedImages.set(image.id, image);
+              }
+              return ids.map(id => loadedImages.get(id)!);
+            };
+            const images = await loadImages(fresh.published ? imageIds : input.imageIds);
             const excluded = new Set(savedChat?.messages.slice(-25).map(message=>message.id) || []);
-            const relatedHistory = await searchConversationHistory(store,fresh,user!.email,input.question,excluded);
-            const interview = !fresh.published ? initialInterviewFacts(savedChat?.messages || [...input.messages, { role: "user", text: input.question, detail: { imageIds: input.imageIds } }]) : undefined;
-            const response = interview?.question ? { answer: interview.question, changeRequest: true, ready: false } : await intelligence.explainSystem(input.intent ? `${requestIntentInstruction[input.intent]}\n${input.question}` : input.question, config, useDemoAi(), { messages: savedChat ? conversationContext({...savedChat,messages:savedChat.messages.filter(message => message.requestId !== input.chat!.requestId)}) : input.messages, history: fresh.history, initialSetup:!fresh.published, relatedHistory, searchHistory:query=>searchConversationHistory(store,fresh,user!.email,query,excluded), ...(images.length ? { images } : {}) });
+            const relatedHistory = fresh.published ? await searchConversationHistory(store,fresh,user!.email,input.question,excluded) : [];
+            const interview = !fresh.published ? initialInterviewFacts(savedChat?.messages || [...input.messages, { role: "user", text: input.question, detail: { imageIds: input.imageIds } }], { industry: fresh.draft?.industry }) : undefined;
+            const response = interview?.question ? { answer: interview.question, changeRequest: true, ready: false } : await intelligence.explainSystem(input.intent ? `${requestIntentInstruction[input.intent]}\n${input.question}` : input.question, config, useDemoAi(), { messages: savedChat ? conversationContext({...savedChat,messages:savedChat.messages.filter(message => message.requestId !== input.chat!.requestId)}) : input.messages, history: fresh.history, initialSetup:!fresh.published, relatedHistory, searchHistory:query=>searchConversationHistory(store,fresh,user!.email,query,excluded), ...(!fresh.published ? {facts: interview, region: fresh.regionDefault || regionOf(config), availableImageIds: imageIds, loadImages} : {}), ...(images.length ? { images } : {}) });
             if (fresh.published && !same(config, await effective(fresh))) fail(409, tr("回答中にお店の仕様が変わりました。現在の仕様を更新して質問し直してください"));
             let answer: {answer:string;changeRequest:boolean;ready?:boolean} = input.intent === "consult" ? { ...response, changeRequest: false, ready: false } : response;
             if(input.intent==="create-shop"&&answer.ready&&!answeredFinalDetails(savedChat?.messages || [...input.messages,{role:"user",text:input.question}])) answer={answer:tr(finalDetailsQuestion),changeRequest:true,ready:false};
@@ -3258,7 +3550,7 @@ export function createApp(
                 fail(409, tr("先にお店の予約ページを公開してください"));
               if (fresh.publishingPlanId)
                 fail(409, tr("お店の公開処理を完了してから記事を公開してください"));
-              for(const imageId of postImageIds(post.draft.body))await readMenuImage(store,fresh,imageId,crmFiles,store.memory?"":await ownerToken(fresh)||fail(503,tr("店主のGoogle再接続が必要です")));
+              for(const imageId of postImageIds(post.draft.body))await readMenuImage(store,fresh,imageId,crmFiles,await fileToken(fresh));
               validatePostAddress(post, post.draft, await postsFor(fresh));
               post.published = structuredClone(post.draft);
               post.publishedAt = at;
@@ -3365,9 +3657,11 @@ export function createApp(
             }
             // A plan from a conversation uses every image attached in it, such as a sample page photo.
             const planImageIds = visual ? input.imageIds : await conversationImageIds(store, fresh, savedChat, input.imageIds);
-            const images = await readRequestImages(store, fresh, planImageIds, crmFiles, store.memory || !planImageIds.length ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です")));
+            const images = await readRequestImages(store, fresh, planImageIds, crmFiles, planImageIds.length ? await fileToken(fresh) : "");
             const relatedHistory = input.intent ? await searchConversationHistory(store,fresh,user!.email,input.text,new Set(savedChat?.messages.slice(-24).map(message=>message.id) || [])) : [];
             const historicalContext = relatedHistory.length ? tr("参照用の過去の会話です。今回の変更依頼でも、反映済みという意味でもありません。現在の設定を優先してください。\n{0}\n今回の会話と依頼:\n", JSON.stringify(relatedHistory)) : "";
+            // Read once: the interview's answers steer the theme and are laid over the proposal below.
+            const interviewFacts = savedChat ? initialInterviewFacts(savedChat.messages, { industry: fresh.draft?.industry }) : undefined;
             const themeRunId = !current && !input.config ? digest(`${fresh.id}:initial-theme:${chatPlanId || input.text}:${planImageIds.join(",")}`) : undefined;
             const themeState = themeRunId ? await store.get<ThemeRun>("initialThemeRun", themeRunId) : undefined;
             let generation: ChatGeneration | undefined = input.chat ? { shopId: fresh.id, email: user!.email, chat: input.chat, base: fresh.revision, stage: "preparing", attempts: 0, startedAt: Date.now(), updatedAt: Date.now() } : undefined;
@@ -3377,6 +3671,7 @@ export function createApp(
               await store.put("shopChatGeneration", generation.chat.id, generation);
             };
             await saveGeneration({});
+            let proposalText = input.text;
             try {
               const proposed = input.config
                 ? {
@@ -3384,7 +3679,7 @@ export function createApp(
                     summary: planSummary(current, releaseConfig!),
                   }
                 : await intelligence.propose(
-                    visual
+                    proposalText = visual
                       ? tr("ペンで選んだ対象 {0} のみ変更する。予約ルール・料金・所要時間など他の箇所は一切変えない。依頼：{1}", input.visual!.target, input.text)
                       : input.intent ? `${requestIntentInstruction[input.intent]}\n${historicalContext}${savedChat ? conversationContext(savedChat).map(message => `${message.role === "user" ? tr("店主") : "AI"}: ${message.text}`).join("\n") : input.text}` : input.text,
                     visual?.config || current,
@@ -3393,16 +3688,18 @@ export function createApp(
                     images,
                     // A new shop takes the region from the owner's first visit; later ones keep their own.
                     (visual?.config || current) ? (visual?.config || current)!.region : fresh.regionDefault,
-                    themeRunId ? { state: themeState, ...(savedChat ? { shopName: initialInterviewFacts(savedChat.messages).name, articles: initialInterviewFacts(savedChat.messages).articles, introductions: initialInterviewFacts(savedChat.messages).introductions } : {}), save: async state => {
+                    themeRunId ? { deferTheme: true, state: themeState, ...(interviewFacts ? { shopName: interviewFacts.name, reservationsEnabled: interviewFacts.reservationsEnabled, articles: interviewFacts.articles, introductions: interviewFacts.introductions } : {}), save: async state => {
                       await store.put("initialThemeRun", themeRunId, state);
                       await saveGeneration({ stage: state.candidate ? "reviewing" : state.feedback.length ? "repairing" : "generating", attempts: state.attempts, preview: initialThemePreview(state) });
                     }, checkContrast: candidate => (intelligence.themeContrast || checkInitialThemeContrast)(candidate, images) } : undefined,
                   );
-              if (!current && savedChat) {
-                const facts = initialInterviewFacts(savedChat.messages);
+              if (!current && interviewFacts) {
+                const facts = interviewFacts;
                 if (facts.name) proposed.config.name = facts.name;
+                if (facts.reservationsEnabled !== undefined) proposed.config.reservationsEnabled = facts.reservationsEnabled;
                 if (facts.articles) proposed.config.appearance = { accent: "sage", layout: "standard", imageUrl: "", ...proposed.config.appearance, articles: facts.articles };
                 proposed.config = initialIntroductionPages(proposed.config, facts.introductions);
+                if (facts.reservationsEnabled !== undefined) proposed.summary = planSummary(null, proposed.config);
               }
               if (input.intent === "new-page") {
                 const added = proposed.config.pages.filter(page => !current!.pages.some(existing => existing.id === page.id));
@@ -3420,7 +3717,9 @@ export function createApp(
                 proposed.summary = planSummary(current, proposed.config);
               }
               // A live shop must stay bookable; refuse here so no unusable plan is left behind.
-              if (fresh.publication === "public" && !bookableMenus(proposed.config).length) fail(400, tr("公開中のお店には、予約できるメニューが1件以上必要です。"));
+              if (fresh.publication === "public" && !canPublishShop(proposed.config)) fail(400, tr("公開中のお店には、予約できるメニューが1件以上必要です。"));
+              // A first proposal without a theme opens with the built-in design; the shop's own design is made meanwhile.
+              const deferredTheme = !!themeRunId && !proposed.config.appearance?.theme && !(useDemoAi());
               const plan: Plan = {
                 id: localPlanId || chatPlanId || randomUUID(),
                 local: !!input.local,
@@ -3429,6 +3728,7 @@ export function createApp(
                 base: fresh.revision,
                 ...proposed,
                 ...(themeRunId ? { themeRunId } : {}),
+                ...(deferredTheme ? { themeProposal: true as const } : {}),
                 approved: false,
                 requiresSetup: !current && !input.config,
                 createdAt: Date.now(),
@@ -3439,9 +3739,12 @@ export function createApp(
               };
               if (!plan.summary.length) fail(400, tr("変更点がありません"));
               artifacts(plan.config, '<title></title><div id="root"></div>');
-              await store.put("plan", plan.id, plan);
-              if (input.chat) await attachChatPlan(store,fresh,user!.email,input.chat,plan.id);
-              await saveGeneration({ stage: "complete", planId: plan.id, preview: undefined });
+              await store.transaction(async () => {
+                await store.put("plan", plan.id, plan);
+                if (input.chat) await attachChatPlan(store,fresh,user!.email,input.chat,plan.id);
+                await saveGeneration({ stage: "complete", planId: plan.id, preview: undefined });
+                if (deferredTheme) await startThemeProposal({ shopId: fresh.id, themeRunId: themeRunId!, planId: plan.id, request: proposalText.slice(0, 10000), imageIds: planImageIds, config: plan.config });
+              });
               return json(res, plan);
             } catch (error) {
               await saveGeneration({ stage: "failed" }).catch(() => {});
@@ -3471,8 +3774,20 @@ export function createApp(
               await store.saveShop(fresh);
               return json(res, { ok: true });
             }
-            const input = z.object({ publication: z.enum(["provisional", "public"]).optional() }).parse(await body(req));
-            return json(res, await publishConfiguration(fresh, plan, input.publication));
+            const input = z.object({ publication: z.enum(["provisional", "public"]).optional(), themeStartedAt: z.number().int().positive().optional() }).parse(await body(req));
+            let appliedTheme: ThemeProposal | undefined;
+            if (input.themeStartedAt !== undefined) {
+              const proposal = await store.get<ThemeProposal>("themeProposal", fresh.id);
+              if (fresh.published || input.publication === "public" || !proposal?.theme || proposal.status !== "ready" ||
+                proposal.startedAt !== input.themeStartedAt || !proposalMatchesPlan(proposal, plan))
+                fail(409, tr("デザインの提案が変わりました。画面を読み直して確認してください。"));
+              appliedTheme = proposal;
+              plan.config = shopSchema.parse({
+                ...plan.config,
+                appearance: { accent: "sage", layout: "standard", imageUrl: "", ...plan.config.appearance, theme: proposal.theme },
+              });
+            }
+            return json(res, await publishConfiguration(fresh, plan, input.publication, false, user, appliedTheme));
           }
           if (action === "publication-preview" && method === "GET") {
             assertOwner(user, fresh);
@@ -3480,6 +3795,27 @@ export function createApp(
             const config = await effective(fresh);
             const posts = publicPosts(await postsFor(fresh));
             return json(res, { config, posts, publication: fresh.publication || "public", revision: fresh.revision, hash: contentHash({ config, posts }) });
+          }
+          if (method === "POST" && /^theme-proposal\/(?:retry|dismiss|applied)$/.test(action)) {
+            assertOwner(user, fresh);
+            const proposal = await themeProposalFor(fresh.id, url.searchParams.get("plan")) || fail(404, tr("デザインの提案がありません"));
+            const verb = action.split("/")[1];
+            if (verb === "retry") {
+              if (themeProposalView(proposal).status !== "failed") fail(409, tr("デザインは作成中か、作成済みです"));
+              const { status: _status, startedAt: _started, updatedAt: _updated, error: _error, theme: _theme, ...input } = proposal;
+              return json(res, themeProposalView(await startThemeProposal(input)));
+            }
+            const status = verb === "dismiss" ? "dismissed" : "applied";
+            if (proposal.status === status) return json(res, { status: "none" });
+            if (status === "applied") {
+              const currentTheme = fresh.published && (await effective(fresh)).appearance?.theme;
+              if (proposal.status !== "ready" || !proposal.theme || !currentTheme || contentHash(currentTheme) !== contentHash(proposal.theme))
+                fail(409, tr("先にデザインを反映してください。"));
+            } else if (!["ready", "failed"].includes(themeProposalView(proposal).status)) {
+              fail(409, tr("デザインは作成中か、作成済みです"));
+            }
+            await store.put("themeProposal", fresh.id, { ...proposal, status, updatedAt: Date.now() });
+            return json(res, { status: "none" });
           }
           if (action === "publication" && method === "POST") {
             assertOwner(user, fresh);
@@ -3489,11 +3825,14 @@ export function createApp(
             const config = await effective(fresh);
             const posts = publicPosts(await postsFor(fresh));
             if (input.hash !== contentHash({ config, posts })) fail(409, tr("プレビュー後に内容が変わりました。最新の内容を読み直して確認してください"));
-            if (!bookableMenus(config).length) fail(400, tr("本番公開する前に、予約できるメニューを1件以上登録してください。"));
+            if (!canPublishShop(config)) fail(400, tr("本番公開する前に、予約できるメニューを1件以上登録してください。"));
             if (fresh.publication !== "public") {
+              await assertPublicDesignDecided(fresh);
               fresh.publication = "public";
               fresh.history.push({ at: new Date().toISOString(), summary: tr("本番公開に切り替えました") });
               await savePublicShop(fresh);
+              if (process.env.GEMIHUB_HYBRID_DEMO === "true")
+                return json(res, { ok: true, url: `/s/${fresh.slug}`, town: await listOnParent(fresh, config) });
             }
             return json(res, { ok: true, url: `/s/${fresh.slug}` });
           }
@@ -3504,7 +3843,7 @@ export function createApp(
             const customer = customers.find(customer => customer.email === email) || fail(404, tr("お客様が見つかりません"));
             const tail = customerRoute[2] || "";
             if (tail === "notes" && method === "POST") {
-              const token = store.memory ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です"));
+              const token = await fileToken(fresh);
               await addCustomerNote(store, fresh, email, user!.email, await body(req, 15 * 1024 * 1024), crmFiles, token);
               return json(res, (await loadCustomers()).find(customer => customer.email === email));
             }
@@ -3522,7 +3861,7 @@ export function createApp(
                   for (const file of names) {
                     const attachment = note.attachments.find(attachment => attachment.id === file.id)!;
                     if (attachment.name === file.name) continue;
-                    const token = store.memory ? "" : await ownerToken(fresh) || fail(503, tr("店主の Google 再接続が必要です"));
+                    const token = await fileToken(fresh);
                     await crmFiles.rename(fresh, token, file.id, file.name);
                     attachment.name = file.name;
                   }
@@ -3664,7 +4003,7 @@ export function createApp(
         // customer. The session is left alone, so a demo owner trying their own storefront stays the owner.
         const shopper = async (shop: Shop): Promise<User | undefined> => {
           if (user?.role === "customer" && user.shopId === shop.id) return user;
-          if (!demoShoppersEnabled()) return undefined;
+          if (!shop.published || shop.published.industry === "restaurant" || !demoShoppersEnabled() || (!reservationsEnabled(shop.published) && !await store.hasPreviousBookings(shop))) return undefined;
           const demo: User = { email: demoCustomerEmail, name: tr("デモのお客様"), role: "customer", shopId: shop.id };
           await ensureDemoCustomer(demo, shop.id);
           return demo;
@@ -3685,7 +4024,7 @@ export function createApp(
           await rememberJudgeOwner(shop.id);
           await login(store, res, customer);
           await customerLoginLog(customer);
-          return json(res, { ok: true, redirectTo: `${storefrontPath}?pane=mine&lang=${getLocale()}` });
+          return json(res, { ok: true, redirectTo: `${storefrontPath}?pane=${customerStartPane(shop.published, await store.hasPreviousBookings(shop))}&lang=${getLocale()}` });
         }
         const imageRead = action.match(/^(menu-images|images)\/([a-f0-9]{64})$/);
         if (imageRead && method === "GET") {
@@ -3728,6 +4067,8 @@ export function createApp(
           assertStorefrontAccess(shop);
           const input = z.object({ event: z.enum(customerScreens) }).strict().parse(await body(req, 200));
           if (await operator(user, shop)) return json(res, { ok: true, ignored: true });
+          // Restaurant guests never sign in, so there is nobody to record the screen against.
+          if (shop.published?.industry === "restaurant" && !(user?.role === "customer" && user.shopId === shop.id)) return json(res, { ok: true, ignored: true });
           const visitor = await shopper(shop) || fail(403, tr("このお店のお客様としてログインしてください"));
           limitTelemetry(`${shop.id}:activity:${visitor.email}`);
           logs.activity(shop.id, visitor.email, input.event);
@@ -3737,21 +4078,30 @@ export function createApp(
           // Receiving and uploading attachments can be slow, so neither holds the shop lock.
           const shop = await store.shop(shopRef.id) || fail(404, tr("お店がありません"));
           assertStorefrontAccess(shop);
-          const visitor = await shopper(shop) || fail(401, tr("このお店のお客様としてログインしてください"));
-          if (!memberProfile(await store.get("customer", `${shop.id}:${visitor.email}`))) fail(428, tr("先に会員情報を登録してください"));
+          if (!shop.published || isArchivedShop(shop)) fail(404, tr("公開されたお店がありません"));
+          const guestAllowed = allowsGuestInquiries(shop.published);
+          const visitor = await shopper(shop);
+          if (!guestAllowed) {
+            if (!visitor) fail(401, tr("このお店のお客様としてログインしてください"));
+            if (!memberProfile(await store.get("customer", `${shop.id}:${visitor.email}`))) fail(428, tr("先に会員情報を登録してください"));
+          }
           const input = await body(req, 15 * 1024 * 1024);
-          await stagePublicInquiry(store, shop, visitor.email, input, inquiryStorage(shop));
+          const email = visitor?.email ?? z.object({ email: z.string().trim().max(254).pipe(emailSchema) }).parse(input).email;
+          await stagePublicInquiry(store, shop, email, input, inquiryStorage(shop));
           const accepted = await store.locked(shop.id, async () => {
             const fresh = await store.shop(shop.id) || fail(404, tr("お店がありません"));
+            if (!fresh.published || isArchivedShop(fresh)) fail(404, tr("公開されたお店がありません"));
             assertStorefrontAccess(fresh);
             const config = await effective(fresh);
-            return createPublicInquiry(store, fresh, visitor.email, input, q => notify(fresh, config, visitor.email, tr("{0} お問い合わせを受け付けました", config.name), q.message, undefined, q.attachments, { mailKind: "inquiry_receipt", inquiryId: q.id }));
+            if (guestAllowed && !allowsGuestInquiries(config)) fail(409, tr("お店の設定が変わりました。ページを再読み込みしてください。"));
+            // An unverified reply address is for the owner's reply. Send the automatic notification only to the shop.
+            return createPublicInquiry(store, fresh, email, input, q => notify(fresh, config, visitor?.email ?? config.notificationEmail, tr("{0} お問い合わせを受け付けました", config.name), q.message, undefined, q.attachments, { mailKind: "inquiry_receipt", inquiryId: q.id }));
           });
           await flushMail(shop);
           void syncPaymentHistory(shop.id).catch(reportError);
           return json(res, accepted);
         }
-        const bookingAction = /^(?:bookings|checkouts|slots|transfers|waitlist)(?:\/|$)/.test(action);
+        const bookingAction = /^(?:bookings|checkouts|slots|seats|transfers|waitlist)(?:\/|$)/.test(action);
         let deliverMail = false;
         const initialPageRead = method === "GET" && (!action || action === "coupons");
         const handlePublicRequest = async () => {
@@ -3791,7 +4141,7 @@ export function createApp(
             }
             if (paidCancellation[2] === "cancel-quote") fail(404, tr("支払い済みの予約がありません"));
           }
-          const livePosts = publicPosts(await postsFor(shop));
+          const livePosts = translatedPosts(publicPosts(await postsFor(shop)), translationFor(shop.id));
           if (action === "posts" && method === "GET") {
             const category = postCategorySchema
               .optional()
@@ -3828,6 +4178,12 @@ export function createApp(
           }
           const existingPayment = action === "checkouts" || action.startsWith("checkouts/") || (action === "bookings" && method === "GET") || action === "transfers" || action === "transfers/mine" || /^transfers\/[a-f0-9]{64}\/(capture|abandon|resume|withdraw)$/.test(action) || /^waitlist(?:\/|$)/.test(action);
           const config = existingPayment ? shop.published! : await effective(shop);
+          if (!reservationsEnabled(config) && config.industry === "other") {
+            if (action === "transfers" && method === "GET") return [];
+            if (["slots", "slots/next", "seats"].includes(action)
+              || (["bookings", "waitlist"].includes(action) && method === "POST")
+              || /^transfers\/[a-f0-9]{64}\/checkout$/.test(action)) fail(409, tr("このお店はオンライン予約を受け付けていません。"));
+          }
           const ownProfile = async () => memberProfile(await store.get("customer", `${shop.id}:${customer().email}`));
           if (action === "coupons" && method === "GET") {
             return await couponWallet(store, shop, customer().email);
@@ -3845,24 +4201,27 @@ export function createApp(
             return ({ profile });
           }
           if (!action && method === "GET") {
+            const displayConfig = translationFor(shop.id)?.config || config;
             const isCustomer = !!visitor;
             const profile = isCustomer ? await ownProfile() : undefined;
+            const previousBookings = config.industry === "other" && !reservationsEnabled(config) && await store.hasPreviousBookings(shop);
             return ({
               config:
                 user?.email === shop.owner && user.authMethod !== "email" && !publicHost
-                  ? config
-                  : { ...config, notificationEmail: undefined },
+                  ? displayConfig
+                  : { ...displayConfig, catalogProducts: displayConfig.catalogProducts?.filter(product => product.active), notificationEmail: undefined },
               shopId: shop.id,
               canEdit: user?.email === shop.owner && user.authMethod !== "email" && !publicHost,
               isOperator: await operator(user, shop),
               customerProfile: profile,
-              registrationRequired: isCustomer && !profile,
+              previousBookings,
+              registrationRequired: config.industry !== "restaurant" && reservationsEnabled(config) && isCustomer && !profile,
               ...(visitor && visitor !== user ? { demoCustomer: { email: visitor.email, name: visitor.name } } : {}),
               preview: false,
               publication: shop.publication || "public",
               recentPosts: livePosts.slice(0, 5).map(summarizePost),
-              authUrl: `${languageUrl(`${publicHost ? `https://${host}` : origin()}${publicHost ? "/" : `/s/${shop.slug}`}?pane=mine`)}#email-login`,
-              googleAuthUrl: process.env.GOOGLE_CLIENT_ID ? languageUrl(`${origin()}/auth/google?shop=${encodeURIComponent(shop.slug)}${hosted ? `&host=${encodeURIComponent(host)}` : ""}`) : undefined,
+              ...(config.industry !== "restaurant" && (reservationsEnabled(config) || previousBookings) ? { authUrl: `${languageUrl(`${publicHost ? `https://${host}` : origin()}${publicHost ? "/" : `/s/${shop.slug}`}?pane=${customerStartPane(config, previousBookings)}`)}#email-login`,
+              googleAuthUrl: process.env.GOOGLE_CLIENT_ID ? languageUrl(`${origin()}/auth/google?shop=${encodeURIComponent(shop.slug)}${hosted ? `&host=${encodeURIComponent(host)}` : ""}`) : undefined } : {}),
             });
           }
           if (action === "slots/next" && method === "GET")
@@ -3872,6 +4231,17 @@ export function createApp(
                 url.searchParams.get("date") || "",
                 url.searchParams.get("menu") || "",
                 url.searchParams.get("staff") || undefined, calendar, undefined, url.searchParams.getAll("option")));
+          if (action === "seats" && method === "GET") {
+            // Seat counts only: no reservation details, so no sign-in is needed.
+            const query = z.object({ date: z.iso.date(), people: z.coerce.number().int().min(1).max(200), course: z.string().regex(/^[a-z0-9_-]+$/).optional() })
+              .safeParse({ date: url.searchParams.get("date"), people: url.searchParams.get("people"), course: url.searchParams.get("course") || undefined });
+            if (!query.success) fail(400, tr("日付と人数を確認してください"));
+            const { date, people, course } = query.data;
+            const problem = seatingProblem(config, date, people, course);
+            return ({ date, partySize: people, courseId: course, durationMinutes: durationFor(config, people, course), reservable: seatsFor(config, date),
+              ...(problem ? { problem, reason: seatProblemText(problem, config, course) } : {}),
+              slots: seatAvailability(config, await store.bookings(shop.id), date, people, course) });
+          }
           if (action === "waitlist" && method === "GET") {
             const u = customer();
             return ((await store.records<SlotWish>("slotWish", shop)).filter(wish => wish.customer === u.email).sort((a, b) => a.date.localeCompare(b.date) || a.from.localeCompare(b.from)).map(({ id, date, from, to, menuId, optionIds, staffId, discountOnly }) => ({ id, date, from, to, menuId, optionIds, staffId, discountOnly })));
@@ -3969,7 +4339,7 @@ export function createApp(
             const u = customer();
             const c = await store.get<Checkout>("checkout", transferAction[1]);
             if (!c || c.shopId !== shop.id || c.customer !== u.email) fail(404, tr("予約がありません"));
-            if (!bookingTransferable(config, c.booking)) fail(409, tr("このメニューはキャンセル後の予約受付に対応していません"));
+            if (!reservationsEnabled(config) || !bookingTransferable(config, c.booking)) fail(409, tr("このメニューはキャンセル後の予約受付に対応していません"));
             if (transferAction[2] === "transfer-quote") {
               const { terms, reason } = await transfers.quote(c);
               return (terms ? { eligible: true, ...terms } : { eligible: false, reason });
@@ -4022,6 +4392,80 @@ export function createApp(
               ).map(customerBooking));
           }
           if (action === "bookings" && method === "POST") {
+            if (config.industry === "restaurant") {
+              if (config.reservationsEnabled === false) fail(409, tr("このお店は席の予約を受け付けていません"));
+              // A restaurant reservation takes seats, not staff time: no menu is required and nothing is paid online.
+              const input = z.object({
+                name: z.string().trim().min(1).max(100),
+                message: z.string().max(2000).default(""),
+                date: z.iso.date(),
+                time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+                partySize: z.number().int().min(1).max(200),
+                courseId: z.string().regex(/^[a-z0-9_-]+$/).optional(),
+                dietaryNote: z.string().trim().max(300).default(""),
+                // A guest has no account: the shop reaches them by phone only, so no mail goes to an address nobody verified.
+                phone: z.string().trim().regex(/^[0-9+() -]{6,24}$/, { error: () => tr("電話番号を確認してください") }).refine(value => value.replace(/\D/g, "").length >= 6, { error: () => tr("電話番号を確認してください") }),
+                requestId: z.uuid().optional(),
+                expectedTotal: z.number().min(0).optional(),
+              }).strict().parse(await body(req));
+              const customerKey = phoneKey(input.phone);
+              const requestKey = input.requestId ? `${shop.id}:${customerKey}:${input.requestId}` : undefined;
+              const all = await store.bookings(shop.id);
+              const previous = requestKey ? all.find(b => b.requestKey === requestKey) : undefined;
+              const timeZone = regionOf(config).timeZone;
+              const start = zonedDate(input.date, input.time, timeZone).toISOString();
+              if (previous) {
+                if (previous.start !== start || previous.partySize !== input.partySize || (previous.courseId || "") !== (input.courseId || "") || previous.name !== input.name || previous.message !== input.message || (previous.dietaryNote || "") !== input.dietaryNote || (input.expectedTotal !== undefined && previous.price !== input.expectedTotal)) fail(409, tr("予約内容が変更されています。空き枠から選び直してください。"));
+                return ({ ok: true, booking: customerBooking(previous) });
+              }
+              // Nobody signs in to reserve, so a script could fill a day: cap what one address and one phone number can hold.
+              const guestLimit = failedAttempt(`guest-booking:${shop.id}:${clientAddress(req)}`, guestBookingsPerHour, 3600000);
+              if (all.filter(b => b.customer === customerKey && b.status === "active" && Date.parse(b.end) > Date.now()).length >= guestBookingsPerPhone) fail(409, tr("この電話番号でのご予約が上限に達しています。変更や追加はお店へ直接ご連絡ください。"));
+              const seat = canSeat(config, all, input.date, start, input.partySize, input.courseId);
+              if (!seat.ok) fail(409, seat.reason);
+              const course = input.courseId ? reservableCourse(config, input.courseId) : undefined;
+              const currency = currencyOf(regionOf(config));
+              const price = course ? fromMinor(toMinor(course.price, currency) * input.partySize, currency) : 0;
+              if (input.expectedTotal !== undefined && input.expectedTotal !== price) fail(409, tr("料金が変わりました。内容を確認し直してください。"));
+              const b: Booking = {
+                id: requestKey ? digest(requestKey) : randomUUID(),
+                requestKey,
+                shopId: shop.id,
+                customer: customerKey,
+                name: input.name,
+                message: input.message,
+                menuId: course?.id || seatOnlyMenuId,
+                price,
+                staffId: ownerStaffId,
+                start,
+                end: seat.end,
+                partySize: input.partySize,
+                ...(course ? { courseId: course.id } : {}),
+                durationMinutes: seat.durationMinutes,
+                ...(input.dietaryNote ? { dietaryNote: input.dietaryNote } : {}),
+                contact: { phone: input.phone },
+                status: "active",
+                createdAt: new Date().toISOString(),
+                locale: getLocale(),
+              };
+              await store.transaction(async () => {
+                await store.saveBooking(b);
+                if (requestKey) await store.put("request", requestKey, { bookingId: b.id, shopId: shop.id });
+                // This notice is for the shop alone: the guest hears by phone, or not at all when the shop makes no confirmation call.
+                await notify(
+                  shop, config, config.notificationEmail,
+                  tr("{0} ご予約が入りました", config.name),
+                  tr("{0} 様\n{1}\n{2}{3}", b.name, tr("{0}（{1}名）", bookingMenuName(config, b), b.partySize), new Date(b.start).toLocaleString(intlLocale(), { timeZone, timeZoneName: "short" }), [b.dietaryNote ? tr("\n食事の注記: {0}", b.dietaryNote) : "", b.message ? tr("\nメッセージ: {0}", b.message) : "", tr("\n電話番号: {0}", input.phone), "\n\n", config.seating?.confirmationCall === false ? tr("確認の電話は不要です。ご予約時刻から{0}分を過ぎてもご来店がない場合は、他のお客様をご案内できます。", lateReleaseMinutes) : tr("この電話番号へ折り返し、ご予約の確認をお願いします。")].join("")),
+                  [shop.owner],
+                  undefined,
+                  { mailKind: "booking", bookingId: b.id, bookingStart: b.start },
+                );
+              });
+              guestLimit();
+              deliverMail = true;
+              logs.activity(shop.id, customerKey, "booking_completed", b.id);
+              return ({ ok: true, booking: customerBooking(b) });
+            }
             const u = customer();
             if (!await ownProfile()) fail(428, tr("先に会員情報を登録してください"));
             const input = z
@@ -4160,7 +4604,7 @@ export function createApp(
           }
           fail(404, tr("見つかりません"));
         };
-        // Initial page data and coupon lists are read-only; Drive exports must not delay booking.
+        // Initial page data and coupon lists are read-only; Storage exports must not delay booking.
         const result = initialPageRead
           ? await handlePublicRequest()
           : await store.locked(bookingAction ? bookingLockKey(shopRef.id) : shopRef.id, handlePublicRequest);
@@ -4240,9 +4684,9 @@ export function createApp(
         !asset &&
         path !== "/" &&
         (publicHost
-          ? !/^\/(blogs|announcements|pages)(?:\/[a-z0-9-]+)?$/.test(path)
+          ? !/^\/(blogs|announcements|pages|reserve)(?:\/[a-z0-9-]+)?$/.test(path)
           : path !== "/manual" && path !== "/settings/migration" && path !== "/admin" && path !== "/judge-menu" && !judgeRoute && !/^\/publication-preview\/[^/]+$/.test(path) &&
-            !/^\/(s)\/[^/]+(?:\/(blogs|announcements|pages)(?:\/[a-z0-9-]+)?)?$/.test(
+            !/^\/(s)\/[^/]+(?:\/(blogs|announcements|pages|reserve)(?:\/[a-z0-9-]+)?)?\/?$/.test(
               path,
             ))
       )
@@ -4260,10 +4704,10 @@ export function createApp(
       }
       if (!asset) {
         const local = path.match(
-          /^\/s\/([^/]+)(?:\/(blogs|announcements|pages)(?:\/([a-z0-9-]+))?)?$/,
+          /^\/s\/([^/]+)(?:\/(blogs|announcements|pages|reserve)(?:\/([a-z0-9-]+))?)?\/?$/,
         );
         const custom = publicHost
-          ? path.match(/^\/(blogs|announcements|pages)(?:\/([a-z0-9-]+))?$/)
+          ? path.match(/^\/(blogs|announcements|pages|reserve)(?:\/([a-z0-9-]+))?\/?$/)
           : null;
         const shopRef =
           hosted || allShops.find((s) => s.slug === local?.[1] && s.published);
@@ -4279,6 +4723,24 @@ export function createApp(
             return redirect(res, `${origin()}/auth/google?shop=${encodeURIComponent(shop.slug)}${publicHost ? `&host=${encodeURIComponent(host)}` : ""}`);
           }
           assertStorefrontAccess(shop);
+          if (category === "reserve" && (!restaurantReservations(shop.published) || key)) fail(404, tr("ページがありません"));
+          if (shop.published.industry === "restaurant" && ["mine", "contact"].includes(url.searchParams.get("pane") || "")) return redirect(res, languageUrl(publicHost ? "/" : `/s/${encodeURIComponent(shop.slug)}/`));
+          const agentParent = supportsShopAgent(shop.published) ? parentSite() : undefined;
+          if (agentParent) {
+            // Navigation stays inside the registered parent's frame, including public
+            // customer screens. API and management responses keep their default policy.
+            res.removeHeader("X-Frame-Options");
+            res.setHeader("Content-Security-Policy", String(res.getHeader("Content-Security-Policy")).replace(/frame-ancestors [^;]+/, `frame-ancestors ${agentParent.origin}`));
+          }
+          const pane = url.searchParams.get("pane") || "";
+          const paymentReturn = (url.searchParams.has("checkout") || url.searchParams.has("transfer")) && ["return", "cancel"].includes(url.searchParams.get("paypal") || "");
+          if (!category && !storefrontScreenAvailable(shop.published, pane) && !paymentReturn && !(pane === "mine" && await store.hasPreviousBookings(shop))) {
+            return redirect(res, languageUrl(publicHost ? "/" : `/s/${encodeURIComponent(shop.slug)}/`));
+          }
+          if (!category && shop.published.industry === "restaurant" && url.searchParams.get("pane") === "reserve" && !url.searchParams.has("checkout")) {
+            // Existing published navigation still points at the former booking pane.
+            return redirect(res, languageUrl(`${publicHost ? "" : `/s/${encodeURIComponent(shop.slug)}`}/reserve`));
+          }
           const operation = !category && (["reserve", "mine", "contact"].includes(url.searchParams.get("pane") || "") || url.searchParams.has("checkout"));
           if (operation) {
             // An empty app shell is used only for interactive customer operations.
@@ -4291,6 +4753,7 @@ export function createApp(
             if (!shop.storefrontRelease) shop = await firstStorefront(shop.id);
             const route = category ? `${category}${key && key !== "index" ? `/${key}` : ""}` : "";
             const page = storefrontFile(route, publicHost, getLocale());
+            if (category === "reserve" && !shop.storefrontRelease!.paths.includes(page)) shop = await firstStorefront(shop.id, page);
             const release = shop.storefrontRelease!;
             if (!release.paths.includes(page)) fail(404, tr("ページがありません"));
             const html = await pageFiles.read(storefrontObject(shop.id, release, page));
@@ -4299,7 +4762,22 @@ export function createApp(
             // The shared release contains the anonymous sign-in link. Omit only that
             // fixed section for this shop's owner/customer, including older releases.
             data = signedIn ? Buffer.from(html.toString().replace(/<section class="public-auth"><a class="button primary" href="[^"]*#email-login">[^<]*<\/a><\/section>/, "")) : Buffer.from(html);
-            const etag = `"${digest(`${release.id}:${page}${signedIn ? ":signed-in" : ""}`)}"`;
+            let assistantVersion = "";
+            // Saved restaurant reservation pages contain their own assistant launcher.
+            // Suppress it and its invitation when the agent bundle is unavailable.
+            if (category === "reserve" && shop.publication === "provisional") {
+              const launcher = /<p>[^<]*<\/p>(?=<button id="assistant-toggle")|<button id="assistant-toggle"[^>]*>[^<]*<\/button>/g;
+              data = Buffer.from(data.toString().replace(launcher, ""));
+            }
+            // The agent bundle is served only for public shops.
+            if (shop.published && supportsShopAgent(shop.published) && shop.publication !== "provisional") {
+              const assistant = storefrontAssistant({ slug: shop.slug, config: translationFor(shop.id)?.config || shop.published }, publicHost ? { origin: `https://${host}`, base: "" } : appSite(origin(), shop.slug), category === "reserve");
+              data = Buffer.from(data.toString().replace(/<html\b/, () => `<html${assistant.attributes}`).replace("</head>", () => `${assistant.head}</head>`).replace("</body>", () => `${assistant.body}</body>`));
+              if (assistant.frameable) res.removeHeader("X-Frame-Options");
+              res.setHeader("Content-Security-Policy", assistant.csp);
+              assistantVersion = digest(assistant.attributes + assistant.head + assistant.body);
+            }
+            const etag = `"${digest(`${release.id}:${page}${signedIn ? ":signed-in" : ""}${assistantVersion ? `:${assistantVersion}` : ""}`)}"`;
             res.setHeader("ETag", etag);
             if (!res.hasHeader("X-Robots-Tag") && req.headers["if-none-match"] === etag) { res.writeHead(304); res.end(); }
           }
@@ -4383,6 +4861,14 @@ export function createApp(
       host: phoneHostFor(shop, shop.published, settings, caller, callSid, account && normalizeEmail(account.email)),
     };
   }, phoneConnector);
+  const publicLiveUpgrade = createPublicLiveUpgrade({ authorize: managedAi.authorizeLive, allowedOrigins: async req => {
+    const host = (req.headers.host || "").split(":")[0].toLowerCase();
+    if (host === new URL(origin()).hostname) return [origin(), ...(process.env.AGENT_PARENT_URL ? [new URL(process.env.AGENT_PARENT_URL).origin] : [])];
+    const shops = await store.list<Shop>("shop");
+    const hosted = shops.some(shop => shop.published && !isArchivedShop(shop) && (!shop.judge || judgeActive()) &&
+      ((shop.domainVerified && shop.domain === host) || (process.env.SITE_DOMAIN && host === `${shop.slug}.${process.env.SITE_DOMAIN}`)));
+    return hosted ? [`https://${host}`] : [];
+  } });
   attachAssistantLive(server, async (req, shopId) => {
     const s = await session(store, req);
     const user = s?.user && isJudgeEmail(s.user.email) && !judgeActive() ? undefined : s?.user;
@@ -4390,7 +4876,7 @@ export function createApp(
     if (!user || !shop?.published || (shop.judge && !judgeActive()) || !(await operator(user, shop))) return undefined;
     if (user.judge) await chargeJudge(user.email);
     return { data: await shopData(shop) };
-  }, liveConnector, phoneUpgrade);
+  }, liveConnector, (req, socket, head) => publicLiveUpgrade(req, socket, head) || phoneUpgrade(req, socket, head));
   let stopped = false;
   const timer = setInterval(() => {
     void (async () => {
@@ -4398,6 +4884,7 @@ export function createApp(
       if (stopped) return;
       const shops = await store.list<Shop>("shop");
       if (stopped) return;
+      if (parentListingEnabled()) for (const shop of shops.filter(parentListingPending)) scheduleParentListing(shop.id);
       for (const shop of shops.filter(
         (s) => s.published && !isArchivedShop(s),
       )) {
@@ -4406,9 +4893,9 @@ export function createApp(
         job("sync_files", () => syncFiles(shop.id));
         job("deliver_mail", () => flushMail(shop, true));
         job("integration_sweep", async () => {
-          const hasToken = !!(await ownerToken(shop));
-          // Mail jobs are sent and deleted under the mail lock, Drive jobs under the shop lock (syncFiles).
-          await integration.sweepShop(shop, { hasToken, lock: (type, fn) => store.locked(type === "mail" ? mailLockKey(shop.id) : shop.id, fn) });
+          const ready = { drive: !!connection(shop), mail: await mailReady(shop) };
+          // Mail jobs are sent and deleted under the mail lock, storage jobs under the shop lock (syncFiles).
+          await integration.sweepShop(shop, { ready, lock: (type, fn) => store.locked(type === "mail" ? mailLockKey(shop.id) : shop.id, fn) });
         });
         job("paypal_check", () => paypal.check(shop, { notify: true }));
         job("issue_coupons", () => hasActiveCoupons(store, shop).then(active => active ? store.locked(bookingLockKey(shop.id), async () => {

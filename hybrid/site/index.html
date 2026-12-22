@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Explore independent shops and find local events and public facilities using published information.">
+  <title>Gemihub Hybrid | Town Guide</title>
+  <link rel="stylesheet" href="./hybrid.css">
+  <link rel="stylesheet" href="./assistant.css">
+  <link rel="stylesheet" href="./voice-chat.css">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./script.js"></script>
+  <script type="module" src="./site.js"></script>
+  <script type="module" src="/town-download.js"></script>
+</head>
+<body class="town-guide">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">灯</span><span>Gemihub Hybrid<span class="brand-sub">Town guide</span></span></a>
+    <nav aria-label="On this page"><a href="#registered-shops">Shops <span id="shop-count">—</span></a><a href="#assistant">Ask the guide</a></nav>
+  </header>
+  <header id="shop-view-header" class="shop-view-header" hidden><button id="shop-close" type="button">← Back to the guide</button><span id="shop-name"></span></header>
+  <main id="main">
+    <section class="hero town-hero" aria-labelledby="hero-title">
+      <div class="town-hero-copy">
+        <h1 id="hero-title">Get to know the neighborhood.</h1>
+        <p class="hero-description">Explore independent shops, compare places to eat, and find out what’s happening nearby.</p>
+        <div class="town-hero-actions">
+          <a class="town-hero-primary" href="#assistant">Ask the town guide</a>
+          <a href="#registered-shops">Browse local shops</a>
+        </div>
+      </div>
+      <figure class="town-hero-photo">
+        <img src="./media/town-guide.webp" alt="Warmly lit shops along a quiet Japanese lane at dusk" width="1320" height="990" fetchpriority="high">
+        <figcaption>Illustrative image</figcaption>
+      </figure>
+    </section>
+    <section id="assistant" class="assistant panel" aria-labelledby="assistant-heading">
+      <div class="section-heading"><h2 id="assistant-heading">Ask the town guide</h2></div>
+      <p>Ask when a shop opens, compare restaurants, or find out how to make a reservation.</p>
+      <p class="assistant-note town-ai-setup"><button id="ai-settings-open" class="hybrid-settings-open" type="button" disabled>Set up on-device AI</button></p>
+      <section class="town-save" aria-labelledby="town-save-heading">
+        <div>
+          <h3 id="town-save-heading">Use the guide offline</h3>
+          <p>Save Nakazakicho over Wi-Fi or mobile data before you head out. If you’re offline or the network is too busy to load the guide, your saved map and shop details open here.</p>
+        </div>
+        <div class="town-save-actions">
+          <a id="town-open" href="/saved/nakazaki/" hidden>Open saved town</a>
+          <strong id="town-saved-status" hidden>Saved</strong>
+          <button type="button" id="town-download">Download Nakazakicho</button>
+        </div>
+      </section>
+      <div id="shop-error" class="shop-error" role="alert" hidden>
+        <p id="shop-error-text"></p>
+        <a href="#registered-shops">Browse shops</a>
+      </div>
+      <div id="assistant-layout" class="assistant-layout" data-page="closed" data-view="chat">
+      <div id="agent-app">
+        <div data-ns-slot="header"></div>
+        <div class="assistant-panels"><div data-ns-slot="chat"></div><div data-ns-slot="agents"></div></div>
+        <dialog id="ai-setup-dialog" class="ai-setup" aria-labelledby="ai-setup-heading" aria-describedby="ai-setup-description">
+          <h2 id="ai-setup-heading">AI settings</h2>
+          <p id="ai-setup-description">Prepare on-device AI and see where your answers are generated.</p>
+          <label for="ai-provider">Provider<select id="ai-provider"></select></label>
+          <p class="ai-key-link"><a id="ai-key-link" target="_blank" rel="noopener noreferrer"></a></p>
+          <div data-ns-slot="settings"></div>
+          <button id="ai-setup-close" class="text-button" type="button">Close</button>
+        </dialog>
+      </div>
+      <aside id="shop-page-panel" class="shop-page-panel" aria-label="Shop page" hidden>
+        <p id="shop-page-status" role="status"></p>
+        <p class="shop-page-links"><a id="shop-page-newtab" target="_blank" rel="noopener noreferrer">Open in a new tab ↗</a></p>
+        <iframe id="shop-page-frame" referrerpolicy="no-referrer" sandbox="allow-scripts allow-forms allow-same-origin"></iframe>
+      </aside>
+      </div>
+      <p id="assistant-status" role="status">Preparing the assistant…</p>
+    </section>
+    <section id="registered-shops" aria-labelledby="shops-heading">
+      <div class="section-heading"><h2 id="shops-heading">Local shops</h2></div>
+      <p class="muted">Visit a shop’s page to see its details or make a reservation.</p>
+      <div class="shop-directory-tools"><label for="shop-genre">Filter by category<select id="shop-genre"><option value="">All categories</option></select></label><p id="shop-visible-count" role="status"></p></div>
+      <div id="shop-list" class="card-grid"></div>
+      <section id="shop-directory-map" class="shop-directory-map" aria-labelledby="shop-map-heading">
+        <h3 id="shop-map-heading">Find shops on the map</h3>
+        <label for="shop-map-select">Shop<select id="shop-map-select"><option value="">Select a shop</option></select></label>
+        <p id="shop-map-status" class="muted" role="status">Select a shop to see it on the map.</p>
+        <iframe id="shop-map-frame" title="Map of the selected shop" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen hidden></iframe>
+        <a id="shop-map-open" target="_blank" rel="noopener noreferrer" hidden>Open in Google Maps ↗</a>
+      </section>
+    </section>
+  </main>
+  <footer><p>The guide asks before contacting shops. Confirm current prices and availability with the shop before booking.</p></footer>
+  <noscript>JavaScript is required to use the assistant.</noscript>
+</body>
+</html>

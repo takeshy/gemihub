@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { Models } from "@google/genai";
+import type { GoogleGenAI } from "@google/genai";
 import { liveConfigured } from "../server/assistant-live.ts";
-import { generateImageData, generateJson, providerReady, vertexStatus } from "../server/llm.ts";
+import { generateImageData, generateJson, providerReady, setVertexClient, vertexStatus } from "../server/llm.ts";
 import { phoneLiveConfigured } from "../server/phone-reception.ts";
 import { vertexProject } from "../server/vertex.ts";
 
@@ -33,10 +33,15 @@ test("Vertex routes normal, design, review and image requests with an AI-only pr
   configure(t);
   delete process.env.GOOGLE_CLOUD_PROJECT;
   const models: string[] = [];
-  t.mock.method(Models.prototype, "generateContentInternal" as keyof Models, async ({model}: {model: string}) => {
+  const generateContent = async ({model}: {model: string}) => {
     models.push(model);
     return { text: "{}", candidates: [{content: {parts: [{inlineData: {data: "YQ==", mimeType: "image/jpeg"}}]}}] };
-  });
+  };
+  setVertexClient({ models: {
+    generateContent,
+    async *generateContentStream(input: { model: string }) { yield await generateContent(input); },
+  } } as unknown as Pick<GoogleGenAI, "models">);
+  t.after(() => setVertexClient(undefined));
   const input = { system: "test", contents: [{role: "user", parts: [{text: "test"}]}], schema: {type: "object"} };
   await generateJson(input);
   await generateJson({...input, purpose: "design"});

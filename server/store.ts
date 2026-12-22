@@ -3,7 +3,7 @@ import { Firestore, FieldValue } from "@google-cloud/firestore";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID, createHash } from "node:crypto";
 import { logRetentionDays, type ShopLog, type ShopLogFilters } from "./shop-logs.ts";
-import type { Checkout } from "./payments.ts";
+import { checkoutNeedsReconciliation, type Checkout } from "./payments.ts";
 import type { ShopConfig, Booking } from "./domain.ts";
 import { judgeActive, type DemoGoogle } from "./judge.ts";
 import { acquireLock, assertLocalLocks, assertLocks, lockLost, lockRenewMs, releaseLock, renewLock, type LockLease } from "./store-locks.ts";
@@ -13,6 +13,8 @@ export type Shop = {
   slug: string;
   published: ShopConfig | null;
   publication?: "provisional" | "public";
+  parentListing?: "pending" | "listed" | "removed";
+  parentListingCapabilities?: ReturnType<typeof import("./parent-registry.ts").listingCapabilities>;
   /** Completed immutable HTML release in the private storefront bucket. */
   storefrontRelease?: import("./storefront-build.tsx").StorefrontRelease;
   /** Releases kept after the current one (newest first); older ones are deleted. */
@@ -28,6 +30,8 @@ export type Shop = {
     artifactIds?: Record<string, string>;
     artifactFolders?: Record<string, string>;
   };
+  /** Cloud Storage metadata. Drive deployments continue to use google. */
+  storage?: NonNullable<Shop["google"]> & { provider: "gcs" };
   lastPublishedPlanId?: string;
   publishingPlanId?: string;
   publishingError?: string;
@@ -65,7 +69,7 @@ export type User = {
   shopId?: string;
   role: "owner" | "customer";
   /** Customer email verification never grants shop management permissions. */
-  authMethod?: "email";
+  authMethod?: "email" | "owner-email";
   refreshToken?: string;
   /** Calendar consent obtained during owner sign-in; encrypted, never sent to the browser. */
   calendarRefreshToken?: string;
@@ -265,6 +269,24 @@ export class Store {
     }
     return [...merged.values()];
   }
+  /** All supported writers persist the shop scope, including older instances during a rollout. */
+  async checkoutsToReconcile(shopId: string): Promise<Checkout[]> {
+    return (await this.recordsForShopId<Checkout>("checkout", shopId)).filter(checkoutNeedsReconciliation);
+  }
+  async hasPreviousBookings(shop: Shop): Promise<boolean> {
+    if (isArchivedShop(shop) || shop.published?.industry !== "other" || shop.published.reservationsEnabled !== false) return false;
+    // Older information-only storefronts may still have bookings or unfinished payments. Expired or
+    // failed checkouts and waitlist wishes never became a booking, so they do not need My Page.
+    // Transfers always belong to a booking, which is checked here.
+    if (this.pending("booking", [], shop.id).length) return true;
+    if (this.memory ? (await this.records("booking", shop)).length > 0 :
+      !(await this.firestore!.collection("gemihub_state").where("scope", "==", `booking:${shop.id}`).limit(1).get()).empty) return true;
+    return (await this.records<Checkout>("checkout", shop)).some(c => c.phase !== "expired" && c.phase !== "failed");
+  }
+  async recordsForShopId<T>(kind: string, shopId: string): Promise<T[]> {
+    const shop = await this.shop(shopId);
+    return shop ? this.records<T>(kind, shop) : [];
+  }
   async records<T>(kind: string, shop: Shop): Promise<T[]> {
     this.activeLocks();
     if (isArchivedShop(shop)) return [];
@@ -312,13 +334,13 @@ export class Store {
    * action persist on their own instead of joining an already committed batch or a released lease.
    */
   afterCommit(action: () => void) {
-    const detached = () => this.batch.exit(() => this.commitActions.exit(() => this.leases.exit(action)));
+    const detached = () => this.detached(action);
     const commit = this.commitActions.getStore();
     if (!commit || commit.status === "committed") detached();
     else if (commit.status === "pending") commit.actions.push(detached);
   }
   async cleanup() {
-    for (const kind of ["session", "oauth", "ticket", "parentLogin", "emailLogin", "emailLoginLimit", "visual", "visualGenerationProgress", "imageGenerationData", "settingsAiProposal", "inquiryQuota"]) {
+    for (const kind of ["session", "oauth", "ticket", "parentLogin", "emailLogin", "emailLoginLimit", "ownerEmailLogin", "ownerEmailLimit", "ownerGoogleInvitation", "visual", "visualGenerationProgress", "imageGenerationData", "settingsAiProposal", "inquiryQuota"]) {
       const entries = this.memory
         ? [...this.values.values()].filter((e) => e.kind === kind)
         : (
@@ -388,6 +410,14 @@ export class Store {
       await this.saveShop(shop);
       return shop;
     });
+  }
+  /**
+   * Runs work that outlives the current request (a background job) outside the request's locks,
+   * pending batch and commit hooks. Otherwise its later reads and writes would fail once the
+   * request releases its locks.
+   */
+  detached<T>(fn: () => T): T {
+    return this.leases.exit(() => this.batch.exit(() => this.commitActions.exit(fn)));
   }
   async locked<T>(id: string, fn: () => Promise<T>): Promise<T> {
     const parents = this.activeLocks();

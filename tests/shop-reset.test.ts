@@ -102,11 +102,11 @@ test("Google owners can reset in production, retain authorization and isolate ot
   assert.equal((await store.list<Shop>("shop")).filter(s => s.owner === owner.email && !s.archivedAt).length, 1);
 });
 
-test("a failed Drive cleanup closes the old site and resumes the same reset", async () => {
+test("a failed storage cleanup closes the old site and resumes the same reset", async () => {
   const store = new Store(":memory:");
   const old = await store.createShop("owner@example.com");
   old.published = structuredClone(sample);
-  old.google = { folderId: "only-this-folder", specId: "spec", historyId: "history" };
+  old.storage = { provider: "gcs", folderId: "only-this-folder", specId: "spec", historyId: "history" };
   await store.saveShop(old);
   const owner: User = { email: old.owner, name: "Owner", role: "owner", shopId: old.id, refreshToken: "google-token" };
   await store.put("user", owner.email, owner);

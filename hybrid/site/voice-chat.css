@@ -1,0 +1,21 @@
+.finder-voice-entry { display:inline-flex; align-items:center; }
+.finder-voice-entry[hidden] { display:none; }
+.finder-voice-entry .finder-voice-launcher { padding:8px 12px; font-size:13px; }
+.finder-voice-launcher { position:static; max-width:100%; padding:12px 18px; border:0; border-radius:999px; color:#fff; background:#28594b; font:600 14px/1.5 system-ui,sans-serif; cursor:pointer; }
+.finder-voice { position:fixed; z-index:60; inset:auto 12px max(12px,env(safe-area-inset-bottom)) auto; margin:0; width:min(420px,calc(100vw - 24px)); max-height:42dvh; overflow:auto; box-sizing:border-box; padding:12px; background:#fff; color:#253d35; border:1px solid #b9cebc; border-radius:12px; box-shadow:0 4px 20px #0002; font:14px/1.5 system-ui,sans-serif; }
+.finder-voice:not([open]) { display:none; }
+.finder-voice-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.finder-voice-heading h2 { margin:0; font-size:16px; }
+.finder-voice .finder-voice-close { min-width:44px; min-height:44px; padding:4px; color:#253d35; background:transparent; font-size:24px; }
+.finder-voice .finder-voice-mode { display:inline-block; margin:6px 0; padding:2px 8px; border-radius:999px; color:#28594b; background:#edf5ee; font-size:12px; font-weight:600; }
+.finder-voice-controls { display:flex; align-items:end; gap:10px; }
+.finder-voice label { min-width:0; flex:1; font-weight:600; }
+.finder-voice select { display:block; width:100%; padding:8px 4px; font:inherit; }
+.finder-voice button { padding:10px; border:0; border-radius:7px; color:#fff; background:#28594b; font:inherit; white-space:nowrap; cursor:pointer; }
+.finder-voice p { margin:6px 0 0; overflow-wrap:anywhere; }
+.finder-voice #voice-status { font-size:12px; color:#58665f; }
+.finder-voice #voice-spoken { max-height:80px; overflow:auto; }
+body.has-finder-voice { padding-bottom:calc(var(--finder-voice-height,130px) + 24px); }
+body.has-finder-voice[data-shop-view="open"] #shop-page-panel { bottom:calc(var(--finder-voice-height,130px) + 24px); }
+body.has-finder-voice .assistant-sidebar { bottom:calc(var(--finder-voice-height,130px) + 24px); height:calc(100dvh - var(--finder-voice-height,130px) - 24px); }
+body.has-finder-voice #ns-input { scroll-margin-bottom:calc(var(--finder-voice-height,130px) + 24px); }

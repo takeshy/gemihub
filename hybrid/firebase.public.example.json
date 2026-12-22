@@ -1,0 +1,11 @@
+{
+  "firebase": {
+    "apiKey": "",
+    "projectId": "",
+    "appId": "",
+    "authDomain": "",
+    "messagingSenderId": ""
+  },
+  "appCheckSiteKey": "",
+  "cloudModel": "gemini-3.5-flash-lite"
+}

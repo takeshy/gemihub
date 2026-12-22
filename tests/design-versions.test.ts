@@ -1,3 +1,5 @@
+import { shopStorage } from "../server/shop-storage.ts";
+import { storageDesignVersions } from "../server/storage-versions.ts";
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -67,7 +69,7 @@ test("an older index is not compared with current screen hashes before its archi
 test("copy-only and layout-plus-copy publications appear in screen history and restore exported copy, including older indexes", async t => {
   const drive = designDrive();
   t.mock.method(google, "drive", (() => drive.client) as never);
-  const store = new Store(":memory:"), server = createApp(store);
+  const store = new Store(":memory:"), server = drive.app(t, store);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   process.env.APP_ORIGIN = origin;
@@ -108,7 +110,7 @@ test("copy-only and layout-plus-copy publications appear in screen history and r
     assert.deepEqual(fresh.published!.appearance!.copy, expectedCopy);
     assert.equal(fresh.published!.appearance!.accent, "rose");
     assert.equal(fresh.published!.screens?.reserve, undefined);
-    const exported = JSON.parse(drive.files.get(fresh.google!.artifactIds!["web/shop.json"])!.content);
+    const exported = JSON.parse(drive.files.get(fresh.storage!.artifactIds!["web/shop.json"])!.content);
     assert.deepEqual(exported.appearance.copy, expectedCopy, "Drive contains restored text and current unrelated text");
     const publicResponse = await fetch(`${origin}/api/public/${fresh.slug}`, { headers: { Cookie: `gemihub_session=${shop.id}` } });
     assert.equal(publicResponse.status, 200);
@@ -127,7 +129,7 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
   const store = new Store(":memory:");
   let assistantHistory = "";
   const unused = async (): Promise<never> => { throw new Error("No AI should run during publication or restore"); };
-  const server = createApp(store, { propose: unused, proposeArticle: unused, identifyVisual: unused, explainSystem: unused,
+  const server = drive.app(t, store, { propose: unused, proposeArticle: unused, identifyVisual: unused, explainSystem: unused,
     assistant: async input => {
       assistantHistory = input.data.documents.history;
       return { answer: assistantHistory, sources: [{ path: "history.md", title: "history.md" }] };
@@ -157,7 +159,7 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
     return { id, ...await request(shop, `/plans/${id}/publish`, {}) };
   }
   function publicFiles(shop: Shop) {
-    return Object.fromEntries(Object.entries(shop.google!.artifactIds!).filter(([path]) => isDesignArtifact(path)).map(([path, id]) => [path, drive.files.get(id)!.content]));
+    return Object.fromEntries(Object.entries(shop.storage!.artifactIds!).filter(([path]) => isDesignArtifact(path)).map(([path, id]) => [path, drive.files.get(id)!.content]));
   }
   // What a fresh publication of the shop's current configuration writes to Drive.
   async function generated(shop: Shop) {
@@ -179,7 +181,7 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
   assert.equal(fresh.designVersions!.length, 1);
   assert.equal(fresh.designVersions![0].number, 1);
   assert.equal(fresh.designVersions![0].summary, "Design 1");
-  assert.deepEqual((await driveDesignVersions(encrypt("token")).read(fresh.designVersions![0])).files, firstFiles, "archive contains exact bytes of every published file");
+  assert.deepEqual((await storageDesignVersions(shop, shopStorage(store, drive.objects)).read(fresh.designVersions![0])).files, firstFiles, "archive contains exact bytes of every published file");
   assert.ok(!("menus" in JSON.parse(drive.files.get(fresh.designVersions![0].manifestId)!.content).design));
 
   // Operational edits, business records and an existing draft must survive restoration.
@@ -206,9 +208,9 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
   assert.deepEqual(publicFiles(fresh), await generated(fresh), "Drive exports are regenerated from the restored design");
   assert.equal(JSON.parse(publicFiles(fresh)["web/shop.json"]).menus[0].price, operational.menus[0].price, "restored Drive exports keep current operational settings");
   assert.equal(fresh.designVersions![0].number, 2);
-  assert.deepEqual((await driveDesignVersions(encrypt("token")).read(fresh.designVersions![0])).files, beforeRestoreFiles);
+  assert.deepEqual((await storageDesignVersions(shop, shopStorage(store, drive.objects)).read(fresh.designVersions![0])).files, beforeRestoreFiles);
   assert.deepEqual(await Promise.all(["booking", "customer", "inquiry", "checkout", "member", "post"].map(kind => store.list(kind))), businessBefore);
-  assert.match(drive.files.get(fresh.google!.historyId)!.content, /版 1.*復元.*版 2/);
+  assert.match(drive.files.get(fresh.storage!.historyId)!.content, /版 1.*復元.*版 2/);
   const answer = await request(shop, "/assistant", { question: "いつ版を戻したか" });
   assert.equal(answer.status, 200);
   assert.match(assistantHistory, /版 1.*復元/);
@@ -234,22 +236,22 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
     const config = structuredClone(before.published!);
     if (scope.kind === "page") config.pages[0] = page("partial"); else config.footer.text = "Partial footer";
     assert.equal((await publish(shop, config, scope)).status, 200);
-    assert.deepEqual((await driveDesignVersions(encrypt("token")).read((await latest(shop)).designVersions![0])).files, files);
+    assert.deepEqual((await storageDesignVersions(shop, shopStorage(store, drive.objects)).read((await latest(shop)).designVersions![0])).files, files);
   }
 
   // A failed write after backup must resume without backing up partially changed files.
   fresh = await latest(shop);
   const filesBeforeFailure = publicFiles(fresh);
   const backupNumber = fresh.designPublication!.number;
-  drive.failNextUpdate(input => input.fileId === fresh.google!.artifactIds!["web/data.js"] && !!input.media);
+  drive.failNextUpdate(input => input.fileId === fresh.storage!.artifactIds!["web/data.js"] && !!input.media);
   const failed = await publish(shop, { ...fresh.published!, footer: { ...fresh.published!.footer, text: "Retry publication" } }, { kind: "part", part: "footer" });
   assert.equal(failed.status, 503);
   assert.equal((await request(shop, `/plans/${failed.id}/publish`, {})).status, 200);
   fresh = await latest(shop);
   assert.equal(fresh.designVersions!.filter(version => version.number === backupNumber).length, 1);
-  assert.deepEqual((await driveDesignVersions(encrypt("token")).read(fresh.designVersions!.find(version => version.number === backupNumber)!)).files, filesBeforeFailure);
+  assert.deepEqual((await storageDesignVersions(shop, shopStorage(store, drive.objects)).read(fresh.designVersions!.find(version => version.number === backupNumber)!)).files, filesBeforeFailure);
   const restoreId = randomUUID();
-  drive.failNextUpdate(input => input.fileId === fresh.google!.artifactIds!["web/shop.json"] && !!input.media);
+  drive.failNextUpdate(input => input.fileId === fresh.storage!.artifactIds!["web/shop.json"] && !!input.media);
   assert.equal((await restore(shop, backupNumber, restoreId)).status, 503);
   const count = (await latest(shop)).designVersions!.length;
   assert.equal((await restore(shop, backupNumber, restoreId)).status, 200);
@@ -286,7 +288,7 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
   fresh = await latest(shop);
   const oldestNumber = fresh.designVersions!.at(-1)!.number;
   const oldestRequest = randomUUID();
-  drive.failNextUpdate(input => input.fileId === fresh.google!.artifactIds!["web/shop.json"] && !!input.media);
+  drive.failNextUpdate(input => input.fileId === fresh.storage!.artifactIds!["web/shop.json"] && !!input.media);
   assert.equal((await restore(shop, oldestNumber, oldestRequest)).status, 503);
   const pendingList = (await request(shop, "/design-versions")).body;
   assert.ok(pendingList.versions.some((version: { number: number }) => version.number === oldestNumber));
@@ -310,7 +312,7 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
 
   // An interrupted restore whose archive is gone can be cancelled; Drive goes back to the current design.
   const stuckId = randomUUID();
-  drive.failNextUpdate(input => input.fileId === fresh.google!.artifactIds!["web/shop.json"] && !!input.media);
+  drive.failNextUpdate(input => input.fileId === fresh.storage!.artifactIds!["web/shop.json"] && !!input.media);
   assert.equal((await restore(shop, sameB, stuckId)).status, 503);
   const stuck = await latest(shop);
   assert.equal(stuck.designRestore!.requestId, stuckId);
@@ -319,7 +321,7 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
   assert.equal(unreadableRetry.status, 503);
   assert.match(unreadableRetry.body.error, /取り消/);
   assert.equal((await request(shop, "/design-versions/restore/cancel", { requestId: randomUUID() })).status, 409, "only the pending restore can be cancelled");
-  drive.failNextUpdate(input => input.fileId === stuck.google!.artifactIds!["web/shop.json"] && !!input.media);
+  drive.failNextUpdate(input => input.fileId === stuck.storage!.artifactIds!["web/shop.json"] && !!input.media);
   assert.equal((await request(shop, "/design-versions/restore/cancel", { requestId: stuckId })).status, 503);
   const failedCancel = await latest(shop);
   assert.equal(failedCancel.designRestore!.requestId, stuckId, "a failed cancellation remains retryable");
@@ -341,7 +343,7 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
   drive.files.get(stuck.designRestore!.version.manifestId)!.trashed = false;
 
   const cancelledAgain = randomUUID();
-  drive.failNextUpdate(input => input.fileId === afterCancelPublish.google!.artifactIds!["web/shop.json"] && !!input.media);
+  drive.failNextUpdate(input => input.fileId === afterCancelPublish.storage!.artifactIds!["web/shop.json"] && !!input.media);
   assert.equal((await restore(shop, sameA, cancelledAgain)).status, 503);
   const provisional = (await latest(shop)).designVersions![0];
   drive.failNextUpdate(input => input.fileId === provisional.folderId && input.requestBody?.trashed === true);
@@ -423,8 +425,8 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
 
   // A restore is refused, before anything is written, when the current state cannot be archived.
   fresh = await latest(shop);
-  const missingIndex = fresh.google!.artifactIds!["web/index.html"];
-  delete fresh.google!.artifactIds!["web/index.html"];
+  const missingIndex = fresh.storage!.artifactIds!["web/index.html"];
+  delete fresh.storage!.artifactIds!["web/index.html"];
   await store.saveShop(fresh);
   const unarchivable = { revision: fresh.revision, versions: fresh.designVersions!.length, history: fresh.history.length };
   assert.equal((await restore(shop, fresh.designVersions![1].number)).status, 409);
@@ -432,7 +434,7 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
   assert.deepEqual({ revision: fresh.revision, versions: fresh.designVersions!.length, history: fresh.history.length }, unarchivable);
   assert.equal(fresh.publishingPlanId, undefined, "bookings are not paused by a refused restore");
   assert.equal(fresh.designRestore, undefined);
-  fresh.google!.artifactIds!["web/index.html"] = missingIndex;
+  fresh.storage!.artifactIds!["web/index.html"] = missingIndex;
   await store.saveShop(fresh);
   // Defence in depth: the backup step itself refuses to continue a restore without an archive.
   await assert.rejects(preserveDesignVersion(fresh, "restore:x", { ready: () => false, capture: async () => null, readDesign: async () => { throw new Error(); }, read: async () => { throw new Error(); }, trash: async () => {} }, async () => {}, true));
@@ -452,8 +454,8 @@ test("publication snapshots, one-click rollback/redo, retries, retention, owner 
   assert.equal((await publish(judge, second)).status, 200);
   assert.equal((await restore(judge, 1)).status, 200);
   const judgeFresh = await latest(judge);
-  const root = drive.files.get(judgeFresh.google!.artifactFolders!.designVersions)!;
-  assert.deepEqual(root.parents, [judgeFresh.google!.folderId]);
+  const root = drive.files.get(judgeFresh.designVersions![0].manifestId)!;
+  assert.deepEqual(root.parents, [judgeFresh.storage!.folderId]);
   assert.equal((await store.get<{ count: number }>("judgeUsage", judge.owner))!.count, 200, "restore consumes no AI quota");
 });
 

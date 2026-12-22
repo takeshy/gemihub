@@ -3,14 +3,14 @@ import type { ShopConversation, ShopChatMessage } from "./shop-chat.ts";
 import type { ImageUpload } from "./menu-images.ts";
 
 export const exportColumns = {
-  bookings: ["id", "customer", "name", "menuId", "staffId", "start", "end", "status", "createdAt", "updatedBy", "updatedAt", "requestKey", "price", "message", "payment", "optionIds", "items", "coupon", "phone"],
+  bookings: ["id", "customer", "name", "menuId", "staffId", "start", "end", "status", "createdAt", "updatedBy", "updatedAt", "requestKey", "price", "message", "payment", "optionIds", "items", "coupon", "phone", "partySize", "courseId", "durationMinutes", "dietaryNote", "contact"],
   customers: ["email", "name", "birthDate", "gender", "phone", "updatedBy", "updatedAt"],
   inquiries: ["id", "email", "name", "message", "reply", "status", "at", "phone", "subject", "source", "createdBy", "completedAt", "attachments"],
   inquiryInteractions: ["id", "inquiryId", "kind", "text", "at", "by", "to", "delivery", "legacy", "attachments"],
   members: ["email", "accepted", "status", "invitedAt", "acceptedAt", "revokedAt"],
   posts: ["id", "version", "address", "draft", "published", "publishedAt"],
   customerNotes: ["id", "email", "text", "attachments", "createdAt", "createdBy", "status", "updatedAt", "updatedBy"],
-  menus: ["id", "name", "duration", "price", "active", "imageId", "optionFor", "optionGroup", "optionForAll"],
+  menus: ["id", "name", "duration", "price", "active", "imageId", "optionFor", "optionGroup", "optionForAll", "kind", "ingredients", "allergens", "allergenNote", "minPeople", "maxPeople", "courseMinutes"],
   staff: ["id", "name", "menuIds", "weekdays", "start", "end", "imageId", "customAvailability"],
 } as const;
 export type ExportTable = keyof typeof exportColumns;
@@ -37,7 +37,8 @@ export async function shopExport(store: Store, shop: Shop, email: string) {
     shop: { id: shop.id, slug: shop.slug, publication: shop.publication, revision: shop.revision,
       config: shop.published, draft: shop.draft, history: shop.history,
       phone: shop.phone || null,
-      driveFolderId: shop.google?.folderId },
+      driveFolderId: shop.google?.folderId,
+      storage: shop.storage ? { provider: "gcs", folderId: shop.storage.folderId } : undefined },
     records: { bookings, customers, inquiries, inquiryInteractions, members, posts, customerNotes, waitlist, couponCampaigns, couponGrants, couponUses, couponManual,
       menus: shop.published?.menus || shop.draft?.menus || [], staff: shop.published?.staff || shop.draft?.staff || [] },
     chats: ownChats, messages: messages.filter(message => message.email === email && ownIds.has(message.conversationId)),

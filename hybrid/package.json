@@ -1,0 +1,54 @@
+{
+  "name": "@gemihub/hybrid",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "firebase": "13.4.0",
+    "googleapis": "171.3.0",
+    "maplibre-gl": "5.24.1",
+    "parse5": "^8.0.0",
+    "playwright": "^1.63.0",
+    "pmtiles": "4.5.0",
+    "postcss": "^8.5.28",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "sharp": "^0.35.5"
+  },
+  "scripts": {
+    "build": "npm run build:finder && npm run build:admin",
+    "build:hybrid": "node scripts/build-hybrid.mjs",
+    "seed:hybrid-registry": "node --import tsx scripts/hybrid-registry.mjs",
+    "build:finder": "npm run build:hybrid && node scripts/build.mjs && node scripts/build-town-pack.mjs",
+    "admin": "npm run build:admin && node --env-file-if-exists=.env admin/server.mjs",
+    "check": "npm run check:finder && npm run check:admin",
+    "check:finder": "node scripts/build.mjs --check",
+    "start": "node --env-file-if-exists=.env --import tsx scripts/serve.mjs",
+    "dev:hybrid": "node --import tsx scripts/hybrid-server.mjs",
+    "dev:demo": "node --env-file-if-exists=.env scripts/dev-demo.mjs",
+    "test": "npm run test:finder",
+    "test:finder": "npm run build:hybrid && node --test \"tests/*.test.mjs\"",
+    "test:browser": "node tests/browser-check.mjs",
+    "test:hybrid-device-browser": "node tests/hybrid-device-browser-check.mjs",
+    "test:hybrid-retry-browser": "node tests/hybrid-retry-browser-check.mjs",
+    "test:admin": "node tests/admin-browser-check.mjs",
+    "test:chat-documents": "node tests/chat-documents-browser-check.mjs",
+    "test:chat-documents:storybook": "node tests/chat-documents-storybook-check.mjs",
+    "test:voice": "node --import tsx tests/voice-browser-check.mjs",
+    "test:storage-auth": "node --import tsx tests/storage-auth-browser-check.mjs",
+    "test:managed-ai": "node --import tsx tests/managed-ai-browser-check.mjs",
+    "test:shop-frame": "node tests/shop-frame-check.mjs",
+    "check:partners": "node scripts/check-partners.mjs",
+    "build:admin": "vite build --config admin/editor/vite.config.mjs",
+    "check:admin": "tsc -p admin/editor/tsconfig.json"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.2",
+    "vite": "^7.1.7"
+  }
+}

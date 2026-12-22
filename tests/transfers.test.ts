@@ -448,7 +448,7 @@ test("HTTP: cancellation uses normal refunds when ineligible and settles a zero-
 test("HTTP: a failed sale notice and shop history recover once, addressed to that sale's buyer after retransfer", async t => {
   const { store, shop, f, transfers, checkout } = await setup(18);
   // Queue actual mail/export jobs, with no OAuth token so the test cannot send them.
-  shop.google = { folderId: "test-folder", specId: "test-spec", historyId: "test-history" };
+  shop.storage = { provider: "gcs", folderId: "test-folder", specId: "test-spec", historyId: "test-history" };
   await store.saveShop(shop);
   const listing = await transfers.list(await checkout(), "alice@example.com", (await transfers.quote(await checkout())).terms!);
   await transfers.begin(listing, { customer: "bob@example.com", name: "Bob", requestKey: "b" }, "https://r", "https://c");

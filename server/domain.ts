@@ -8,12 +8,29 @@ import { themeSchema, compilePresentation } from "../shared/presentation.ts";
 import { storefrontCopySchema } from "../shared/storefront-copy.ts";
 import { screensSchema } from "../shared/screens.ts";
 import { stableJson } from "../shared/stable-json.ts";
+import { allergenIds } from "../shared/allergens.ts";
+import { defaultSeating } from "../shared/seating.ts";
+export { allergenIds };
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+export const menuKinds = ["course", "dish", "drink"] as const;
+/** `menuId` of a reservation for seats alone; no menu carries this ID. */
+export const seatOnlyMenuId = "seat";
 export const shopSchema = z
   .object({
     name: z.string().min(1).max(100),
-    industry: z.enum(["nail", "hair", "other"]),
+    industry: z.enum(["nail", "hair", "restaurant", "other"]),
+    /** Restaurants may publish an information-only site. Absent keeps existing booking behavior. */
+    reservationsEnabled: z.boolean().optional(),
     description: z.string().max(1500),
+    /** Other-industry shops: published goods, independent of reservable menu entries. */
+    products: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+    /** Priced retail goods edited alongside services, independent of bookings. */
+    catalogProducts: z.array(z.object({
+      id: z.string().regex(/^[a-z0-9_-]+$/),
+      name: z.string().trim().min(1).max(100),
+      price: z.number().min(0).max(1000000),
+      active: z.boolean(),
+    })).max(50).optional(),
     address: z.string().max(300),
     appearance: z.object({
       accent: z.enum(["sage", "rose", "navy"]),
@@ -52,6 +69,16 @@ export const shopSchema = z
           optionGroup: z.string().trim().min(1).max(80).optional(),
           /** false: bookings with this menu cannot be offered for transfer (absent means allowed). */
           transferable: z.boolean().optional(),
+          /** Restaurants: only a course can be chosen with a reservation; dishes and drinks answer menu questions. */
+          kind: z.enum(menuKinds).optional(),
+          ingredients: z.array(z.string().trim().min(1).max(40)).min(1).max(60).optional(),
+          allergens: z.array(z.enum(allergenIds)).max(9).optional(),
+          /** For example "shrimp is handled in the same kitchen". */
+          allergenNote: z.string().max(300).optional(),
+          /** Courses: the party sizes that may order it, and how long the table is held (overrides the shop default). */
+          minPeople: z.number().int().min(1).max(200).optional(),
+          maxPeople: z.number().int().min(1).max(200).optional(),
+          courseMinutes: z.number().int().min(30).max(360).optional(),
         }),
       )
       .max(50),
@@ -91,9 +118,42 @@ export const shopSchema = z
       cancelHours: z.number().int().min(0).max(720),
       payment: paymentRulesSchema.optional(),
     }),
+    /** Restaurants: reservations draw on a pool of seats instead of staff time. */
+    seating: z.object({
+      /** Seats the shop sets aside for reservations on a normal day. */
+      reservableSeats: z.number().int().min(0).max(500),
+      standardMinutes: z.number().int().min(30).max(360).default(90),
+      largePartyMinutes: z.number().int().min(30).max(360).default(120),
+      /** Parties of this size or more are held for `largePartyMinutes`. */
+      largePartyFrom: z.number().int().min(2).max(200).default(7),
+      startTimes: z.array(clock).min(1).max(48),
+      minPartySize: z.number().int().min(1).max(200).default(1),
+      maxPartySize: z.number().int().min(1).max(200),
+      /** Accept a reservation for seats alone, with no course. */
+      seatOnly: z.boolean().default(true),
+      /** Call each guest back to confirm the reservation. A busy shop turns this off: nobody calls, and a party later than `lateReleaseMinutes` gives up its seats. */
+      confirmationCall: z.boolean().default(true),
+      overrides: z.array(z.object({
+        date: z.iso.date(),
+        reservableSeats: z.number().int().min(0).max(500),
+        note: z.string().max(100).optional(),
+      })).max(400).default([]),
+    }).optional(),
   })
   .superRefine((s, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: "custom", message });
+    if (s.industry === "restaurant") {
+      if (s.reservationsEnabled !== false && !s.seating) fail(tr("飲食店は席の設定が必要です"));
+      for (const menu of s.menus) if (menu.active && !menu.ingredients?.length) fail(tr("{0} の材料を入力してください", menu.name));
+      for (const menu of s.menus) if (menu.active && !menu.kind) fail(tr("{0} の種別（コース・料理・飲み物）を選んでください", menu.name));
+      if (s.reservationsEnabled !== false && s.seating && !s.seating.seatOnly && !s.menus.some(menu => menu.active && menu.kind === "course")) fail(tr("席のみの予約を受けない場合は、予約できるコースが必要です"));
+    }
+    if (s.seating) {
+      if (s.seating.minPartySize > s.seating.maxPartySize) fail(tr("予約人数の下限は上限以下にしてください"));
+      if (new Set(s.seating.startTimes).size !== s.seating.startTimes.length) fail(tr("受付開始時刻が重複しています"));
+      if (new Set(s.seating.overrides.map(day => day.date)).size !== s.seating.overrides.length) fail(tr("日ごとの席数の日付が重複しています"));
+    }
+    for (const menu of s.menus) if (menu.minPeople !== undefined && menu.maxPeople !== undefined && menu.minPeople > menu.maxPeople) fail(tr("{0} の人数の下限は上限以下にしてください", menu.name));
     if (s.hours.start >= s.hours.end)
       fail(tr("営業時間の終了は開始より後にしてください"));
     if (new Set(s.hours.weekdayHours?.map(hours => hours.day)).size !== (s.hours.weekdayHours?.length || 0)) fail(tr("曜日別の営業時間が重複しています"));
@@ -106,11 +166,12 @@ export const shopSchema = z
       const bookable = new Set([...s.staff.map(p => p.id), ...(s.ownerBooking || !s.staff.length ? [ownerStaffId] : [])]);
       if (day.staffIds?.some(id => !bookable.has(id))) fail(tr("特別営業日（{0}）の出勤スタッフに、登録されていないスタッフがいます", day.date));
     }
+    const pricedItems = [...s.menus, ...(s.catalogProducts || [])];
     if (
-      new Set(s.menus.map((m) => m.id)).size !== s.menus.length ||
+      new Set(pricedItems.map(item => item.id)).size !== pricedItems.length ||
       new Set(s.staff.map((m) => m.id)).size !== s.staff.length
     )
-      fail(tr("メニュー・スタッフの ID が重複しています"));
+      fail(tr("メニュー・商品・スタッフの ID が重複しています"));
     // Page bodies follow the same safe HTML subset as themes: no scripts, handlers, forms, embeds or external CSS.
     for (const page of s.pages)
       try { compilePresentation({ html: page.body, css: page.css || "" }); } catch (error) { fail(tr("{0} の本文（HTML）を確認してください。{1}", page.title, error instanceof Error ? error.message : "")); }
@@ -128,13 +189,17 @@ export const shopSchema = z
       } else if (menu.optionGroup) fail(tr("選択グループは追加メニューに設定してください"));
       if (menu.optionForAll && !menu.optionFor) fail(tr("すべての通常メニューへの追加は、単独予約不可のメニューに設定してください"));
     }
-    for (const m of s.menus)
+    for (const m of pricedItems)
       if (!validPrice(m.price, currency)) fail(currency === "JPY" ? tr("料金は1円単位で入力してください") : tr("料金はセント単位（小数2桁まで）で入力してください"));
     for (const m of s.menus.filter((m) => m.active && !m.optionFor))
-      if (!s.ownerBooking && s.staff.length && !s.staff.some((p) => p.menuIds.includes(m.id)))
+      if (s.industry !== "restaurant" && !s.ownerBooking && s.staff.length && !s.staff.some((p) => p.menuIds.includes(m.id)))
         fail(tr("{0} に対応するスタッフが必要です", m.name));
   });
 export type ShopConfig = z.infer<typeof shopSchema>;
+export function publishedProducts(config: ShopConfig) {
+  const currency = currencyOf(regionOf(config));
+  return (config.catalogProducts || []).filter(product => product.active).map(({ id, name, price }) => ({ id, name, price, currency }));
+}
 export const ownerStaffId = "owner";
 /** Preserve automatic shop availability until the owner explicitly configures a shift. */
 export function bookingStaff(config: Pick<ShopConfig, "staff" | "menus" | "hours" | "ownerBooking">): ShopConfig["staff"] {
@@ -161,7 +226,7 @@ export function menuSelection(config: ShopConfig, menuId: string, optionIds: rea
 }
 /** When the current holder took this booking: a transfer keeps the original `createdAt`. */
 export const bookingHeldSince = (booking: Pick<Booking, "createdAt" | "transfers">) => booking.transfers?.at(-1)?.at || booking.createdAt;
-export const bookingMenuName = (config: ShopConfig | null | undefined, booking: Pick<Booking, "menuId" | "items">) => booking.items?.length ? booking.items.map(item=>item.name).join(" + ") : config?.menus.find(menu=>menu.id===booking.menuId)?.name || booking.menuId;
+export const bookingMenuName = (config: ShopConfig | null | undefined, booking: Pick<Booking, "menuId" | "items" | "partySize">) => booking.menuId === seatOnlyMenuId && booking.partySize ? tr("席のみ") : booking.items?.length ? booking.items.map(item=>item.name).join(" + ") : config?.menus.find(menu=>menu.id===booking.menuId)?.name || booking.menuId;
 /** Every menu in the booking (base and add-ons) must exist and allow transfer. */
 export const bookingTransferable = (config: Pick<ShopConfig, "menus">, booking: Pick<Booking, "menuId" | "optionIds">) =>
   [booking.menuId, ...(booking.optionIds || [])].every(id => { const menu = config.menus.find(menu => menu.id === id); return !!menu && menu.transferable !== false; });
@@ -170,7 +235,7 @@ export type Booking = {
   id: string;
   requestKey?: string;
   shopId: string;
-  /** The customer's email, or the `tel:` key of a phone customer, who has no account or address. */
+  /** Contact email (with or without an account), or the `tel:` key of a phone-only guest. */
   customer: string;
   name: string;
   menuId: string;
@@ -192,11 +257,42 @@ export type Booking = {
   transfers?: BookingTransfer[];
   /** Customer view only: set instead of `transfers`, which carries earlier holders' details. */
   transferredIn?: boolean;
+  /** Restaurant reservations: people in the party, which is also the seats it takes. */
+  partySize?: number;
+  /** Absent on a restaurant reservation means seats only. */
+  courseId?: string;
+  /** How long the seats are held, fixed when the reservation was made. */
+  durationMinutes?: number;
+  /** Free text such as "one guest cannot eat shrimp". */
+  dietaryNote?: string;
+  /** How the restaurant reaches the person who reserved, when they gave it with the reservation. */
+  contact?: { email?: string; phone?: string };
   updatedBy?: string;
   updatedAt?: string;
 };
-/** Menus a customer can book on their own: shown, and not an add-on to another menu. */
-export const bookableMenus = (config: Pick<ShopConfig, "menus">) => config.menus.filter(menu => menu.active && !menu.optionFor);
+/** Menus a customer can book on their own: shown, and not an add-on to another menu. A restaurant offers only its courses. */
+export const bookableMenus = (config: Pick<ShopConfig, "menus"> & { industry?: ShopConfig["industry"] }) => config.menus.filter(menu => menu.active && !menu.optionFor && (config.industry !== "restaurant" || menu.kind === "course"));
+/** Whether customers can reserve at all: a restaurant by seats alone or with a course, any other shop with a menu. */
+export const canDisableReservations = (industry: ShopConfig["industry"]) => industry === "restaurant" || industry === "other";
+export const reservationsEnabled = (config: Pick<ShopConfig, "industry" | "reservationsEnabled">) => !canDisableReservations(config.industry) || config.reservationsEnabled !== false;
+/** Retail and other information-only storefronts accept inquiries with a visitor-supplied reply address. */
+export const allowsGuestInquiries = (config: ShopConfig) => config.industry === "other" && !reservationsEnabled(config);
+/** A restaurant that takes reservations on its site, as opposed to one that only presents itself. */
+export const restaurantReservations = (config: Pick<ShopConfig, "industry" | "reservationsEnabled">) => config.industry === "restaurant" && config.reservationsEnabled !== false;
+export const takesBookings = (config: Pick<ShopConfig, "menus" | "industry" | "seating" | "reservationsEnabled">) =>
+  reservationsEnabled(config) && (bookableMenus(config).length > 0 || (config.industry === "restaurant" && !!config.seating?.seatOnly));
+export const canPublishShop = (config: Pick<ShopConfig, "menus" | "industry" | "seating" | "reservationsEnabled">) => !reservationsEnabled(config) || takesBookings(config);
+export const bookingContactEmail = (booking: Pick<Booking, "customer" | "contact" | "phone">) => booking.phone ? undefined : booking.contact?.email || (booking.customer.includes("@") ? booking.customer : undefined);
+/**
+ * A restaurant reserves by seats, not staff. A shop that becomes one gets seat settings to start from,
+ * loses its staff, and hides the menus that have no ingredients yet. A shop that already is one is unchanged.
+ */
+export function asRestaurant<T extends Pick<ShopConfig, "industry" | "menus" | "staff" | "hours"> & { seating?: ShopConfig["seating"]; ownerBooking?: true }>(config: T): T {
+  if (config.industry !== "restaurant" || config.seating) return config;
+  return { ...config, seating: defaultSeating(config.hours), staff: [], ownerBooking: true,
+    hours: { ...config.hours, ...(config.hours.specialDays ? { specialDays: config.hours.specialDays.map(({ staffIds: _staff, ...day }) => day) } : {}) },
+    menus: config.menus.map(menu => ({ ...menu, kind: menu.kind || "course" as const, active: menu.active && !!menu.ingredients?.length })) };
+}
 /** A shop before its first proposal: sample wording only, with no services or staff of its own. */
 export const emptyShop = (email: string): ShopConfig => ({ ...structuredClone(sample), menus: [], staff: [], ownerBooking: true, notificationEmail: email });
 export const sample: ShopConfig = {
@@ -359,6 +455,16 @@ export function documents(
   };
 }
 export function planSummary(before: ShopConfig | null, next: ShopConfig) {
+  if (!before && next.industry === "restaurant") return [
+    tr("お店の紹介とメニューのページ"),
+    ...(next.reservationsEnabled === false ? [] : [tr("会員登録不要の予約フォームとAI相談"), tr("予約確定とキャンセルのメール通知")]),
+    tr("お店の記録と仕様・変更履歴"),
+  ];
+  if (!before && !reservationsEnabled(next)) return [
+    tr("お店の紹介とメニューのページ"),
+    tr("お客様のログインとお問い合わせ"),
+    tr("お店の記録と仕様・変更履歴"),
+  ];
   if (!before)
     return [
       tr("お店の紹介とメニューのページ"),
@@ -371,6 +477,6 @@ export function planSummary(before: ShopConfig | null, next: ShopConfig) {
     .filter((k) => stableJson(before[k]) !== stableJson(next[k]))
     .map(
       (k) =>
-        tr("{0}を更新", { name: tr("店名"), industry: tr("業種"), description: tr("お店の紹介"), address: tr("アクセス"), appearance: tr("ページの色・画像・配置"), notificationEmail: tr("通知先"), map: tr("地図"), screens: tr("画面のデザイン"), region: tr("国・タイムゾーン"), ownerBooking: tr("店主の予約受付"), pages: tr("追加ページ"), header: tr("共通ヘッダー"), footer: tr("共通フッター"), menus: tr("メニュー"), staff: tr("スタッフ・勤務"), hours: tr("営業時間・休業日"), rules: tr("予約ルール") }[k]),
+        tr("{0}を更新", { name: tr("店名"), industry: tr("業種"), reservationsEnabled: tr("予約受付"), description: tr("お店の紹介"), products: tr("扱っている品"), catalogProducts: tr("商品一覧"), address: tr("アクセス"), appearance: tr("ページの色・画像・配置"), notificationEmail: tr("通知先"), map: tr("地図"), screens: tr("画面のデザイン"), region: tr("国・タイムゾーン"), ownerBooking: tr("店主の予約受付"), pages: tr("追加ページ"), header: tr("共通ヘッダー"), footer: tr("共通フッター"), menus: tr("メニュー"), staff: tr("スタッフ・勤務"), hours: tr("営業時間・休業日"), rules: tr("予約ルール"), seating: tr("席の設定") }[k]),
     );
 }

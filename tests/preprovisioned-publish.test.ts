@@ -1,3 +1,4 @@
+import { shopStorage } from "../server/shop-storage.ts";
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -14,14 +15,14 @@ import { finalDetailsQuestion } from "../server/request-intent.ts";
 
 process.env.DEMO_MODE = "true";
 
-test("Drive created by image uploads does not affect first publication; stale Firestore proposals are rejected", async t => {
+test("Cloud storage created by image uploads does not affect first publication; stale Firestore proposals are rejected", async t => {
   mock.method(google, "sheets", (() => { throw new Error("Sheets must not be called"); }) as never);
   mock.method(google, "drive", (() => ({ files: { create: async () => ({ data: { id: randomUUID() } }), update: async () => ({ data: {} }) } })) as never);
   t.after(() => mock.restoreAll());
   const store = new Store(":memory:");
   const shop = await store.createShop("owner@example.com");
-  // Uploading a reference/photo provisions Drive before publication.
-  shop.google = { folderId: "folder", specId: "spec", historyId: "history" };
+  // Uploading a reference/photo provisions file storage before publication.
+  shop.storage = await shopStorage(store).provision(shop, sample, "");
   await store.saveShop(shop);
   const user = { email: shop.owner, role: "owner" as const, name: "Owner", shopId: shop.id };
   await store.put("user", user.email, { ...user, refreshToken: encrypt("token") });

@@ -206,12 +206,39 @@ test("owner alerts separate reconnect from delayed mail and only show Drive dela
   assert.equal((await drive.alerts.ownerAlerts(drive.shop))[0].kind, "drive_delay");
 });
 
+test("GCS and platform mail workers are checked independently for shops without owner OAuth", async () => {
+  const { store, shop, alerts, job, failures } = await setup();
+  delete shop.google;
+  shop.storage = { provider: "gcs", folderId: "folder", specId: "spec", historyId: "history" };
+  await store.saveShop(shop);
+  await store.put("job", "mail", job({ id: "mail" }));
+  await store.put("job", "posts", job({ id: "posts", type: "posts" }));
+  await alerts.sweepShop(shop, { ready: { mail: true, drive: true } });
+  assert.deepEqual(await failures(), []);
+  await alerts.sweepShop(shop, { ready: { mail: false, drive: true } });
+  assert.deepEqual((await failures()).map(incident => [incident.type, incident.errorCode, incident.errorClass]), [["mail", "MAIL_NOT_CONFIGURED", "config"]]);
+});
+
+test("reclassifying an open legacy Google incident preserves its notification and affected job counts", async () => {
+  const { store, shop, alerts, job, failures, outbox } = await setup();
+  delete shop.google;
+  const queued = job();
+  const legacy = await alerts.recordAuthStop(shop, queued, "GOOGLE_NOT_CONNECTED");
+  assert.ok(legacy);
+  await store.put("job", queued.id, { ...queued, incidentId: legacy.id });
+  await alerts.sweepShop(shop, { ready: { mail: false, drive: true } });
+  await alerts.sweepShop(shop, { ready: { mail: false, drive: true } });
+  const incidents = await failures();
+  assert.deepEqual(incidents.map(i => [i.id, i.errorClass, i.errorCode, i.affectedCount]), [[legacy.id, "config", "MAIL_NOT_CONFIGURED", 1]]);
+  assert.equal((await outbox()).filter(item => item.event === "opened").length, 1);
+});
+
 test("a stalled job and a missing token are detected without incrementing job attempts", async () => {
   const stalled = await setup();
   const value = stalled.job({ lastAttemptAt: iso(stalled.now()) });
   await stalled.store.put("job", value.id, value);
   stalled.advance(6 * 60000);
-  await stalled.alerts.sweepShop(stalled.shop, { hasToken: true });
+  await stalled.alerts.sweepShop(stalled.shop, { ready: { mail: true, drive: true } });
   const [incident] = await stalled.failures();
   assert.equal(incident.errorClass, "transient");
   assert.equal(incident.stalled, true);
@@ -221,7 +248,7 @@ test("a stalled job and a missing token are detected without incrementing job at
   const missing = await setup();
   const waiting = missing.job({ lastAttemptAt: iso(missing.now()) });
   await missing.store.put("job", waiting.id, waiting);
-  await missing.alerts.sweepShop(missing.shop, { hasToken: false });
+  await missing.alerts.sweepShop(missing.shop, { ready: { mail: false, drive: false } });
   const [auth] = await missing.failures();
   assert.equal(auth.errorClass, "auth");
   assert.equal(auth.errorCode, "TOKEN_MISSING");
@@ -336,7 +363,7 @@ test("a sweep waiting on the delivery lock never writes back a job that was sent
     await store.delete("job", value.id);
     await alerts.recordSuccess({ shop, job: value });
   });
-  const sweep = alerts.sweepShop(shop, { hasToken: true, lock: (_type, fn) => store.locked("mail-lock", fn) });
+  const sweep = alerts.sweepShop(shop, { ready: { mail: true, drive: true }, lock: (_type, fn) => store.locked("mail-lock", fn) });
   await new Promise(resolve => setImmediate(resolve));
   release();
   await Promise.all([delivery, sweep]);
@@ -387,7 +414,7 @@ test("the same auth stop right after recovery opens a new incident instead of be
   const { store, alerts, advance, shop, job, failures } = await setup();
   const first = job();
   await store.put("job", first.id, first);
-  await alerts.sweepShop(shop, { hasToken: false });
+  await alerts.sweepShop(shop, { ready: { mail: false, drive: false } });
   await store.delete("job", first.id);
   await alerts.recordSuccess({ shop, job: first });
   assert.equal((await failures())[0].status, "resolved");
@@ -395,7 +422,7 @@ test("the same auth stop right after recovery opens a new incident instead of be
   advance(60000);
   const second = job({ id: "job-2" });
   await store.put("job", second.id, second);
-  await alerts.sweepShop(shop, { hasToken: false });
+  await alerts.sweepShop(shop, { ready: { mail: false, drive: false } });
   const recurrence = (await failures()).find(incident => incident.status !== "resolved");
   assert.ok(recurrence, "the recurrence is recorded");
   assert.equal(recurrence.generation, 2);
@@ -447,10 +474,10 @@ test("a lost reply ends when a later reply reaches that inquiry, and otherwise e
 
   await alerts.recordFailure({ shop, job: job({ id: "job-2", mailKind: "inquiry_reply", inquiryId: "inquiry-3" }), error: { status: 503 }, final: true });
   advance(6 * 3600000);
-  await alerts.sweepShop(shop, { hasToken: true });
+  await alerts.sweepShop(shop, { ready: { mail: true, drive: true } });
   assert.ok(!(await outbox()).some(item => item.event === "summary"), "nothing retries a lost message, so no summaries");
   advance(7 * 86400000);
-  await alerts.sweepShop(shop, { hasToken: true });
+  await alerts.sweepShop(shop, { ready: { mail: true, drive: true } });
   const expired = (await failures()).find(incident => incident.inquiryId === "inquiry-3");
   assert.equal(expired?.resolution, "expired");
   assert.ok(!(await outbox()).some(item => item.event === "ended"), "expiry does not page the developer");
@@ -465,10 +492,10 @@ test("a lost message caused by a revoked grant keeps the reconnect guidance", as
 test("a stopped job is counted once however long it waits, and each stopped job is counted", async () => {
   const { store, alerts, advance, shop, job, failures } = await setup();
   await store.put("job", "job-1", job());
-  for (let minute = 0; minute < 30; minute++) { await alerts.sweepShop(shop, { hasToken: false }); advance(60000); }
+  for (let minute = 0; minute < 30; minute++) { await alerts.sweepShop(shop, { ready: { mail: false, drive: false } }); advance(60000); }
   assert.equal((await failures())[0].affectedCount, 1);
   await store.put("job", "job-2", job({ id: "job-2" }));
-  await alerts.sweepShop(shop, { hasToken: false });
+  await alerts.sweepShop(shop, { ready: { mail: false, drive: false } });
   assert.equal((await failures())[0].affectedCount, 2);
 });
 
@@ -477,10 +504,10 @@ test("closed incidents are dropped after the retention period", async () => {
   const { incident } = await alerts.recordFailure({ shop, job: job(), error: { status: 401 } });
   await alerts.closeIncident(incident, "succeeded");
   advance(29 * 86400000);
-  await alerts.sweepShop(shop, { hasToken: true });
+  await alerts.sweepShop(shop, { ready: { mail: true, drive: true } });
   assert.equal((await failures()).length, 1);
   advance(86400000);
-  await alerts.sweepShop(shop, { hasToken: true });
+  await alerts.sweepShop(shop, { ready: { mail: true, drive: true } });
   assert.deepEqual(await failures(), []);
 });
 
@@ -490,6 +517,6 @@ test("Drive jobs held back by an in-flight publish are not reported as stalled",
   await store.saveShop(publishing);
   await store.put("job", "posts-1", job({ id: "posts-1", type: "posts", lastAttemptAt: iso(start) }));
   advance(20 * 60000);
-  await alerts.sweepShop(publishing, { hasToken: true });
+  await alerts.sweepShop(publishing, { ready: { mail: true, drive: true } });
   assert.deepEqual(await failures(), []);
 });

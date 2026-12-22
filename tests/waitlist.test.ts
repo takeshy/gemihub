@@ -18,7 +18,7 @@ const listing = (fields: Partial<WaitlistListing> = {}): WaitlistListing => ({
 });
 async function setup(wish: Partial<SlotWish> = {}, initial: { open?: WaitlistSlot[]; listings?: WaitlistListing[] } = {}) {
   const store = new Store(":memory:");
-  const shop: Shop = { ...await store.createShop("owner@example.com"), slug: "shop", published: shopSchema.parse(structuredClone(sample)), google: { folderId: "folder" } as Shop["google"] };
+  const shop: Shop = { ...await store.createShop("owner@example.com"), slug: "shop", published: shopSchema.parse(structuredClone(sample)), storage: { provider: "gcs", folderId: "folder", specId: "spec", historyId: "history" } };
   await store.saveShop(shop);
   const value: SlotWish = { id: "wish-1", shopId: shop.id, customer: "wait@example.com", name: "Wait", locale: "ja", createdAt: new Date(now).toISOString(), date: "2026-11-20", from: "10:00", to: "20:00", menuId: "simple", optionIds: [], discountOnly: false, ...wish };
   value.seen ??= waitlistBaseline(shop.published!, value, initial.open || [], initial.listings || [], now);

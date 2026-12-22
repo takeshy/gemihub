@@ -1,10 +1,27 @@
 import { z } from "zod";
-import { shopSchema, ownerStaffId, type ShopConfig } from "./domain.ts";
-export const liveSectionSchema = z.enum(["basic", "menus", "staff", "hours", "rules"]);
+import { shopSchema, ownerStaffId, asRestaurant, type ShopConfig } from "./domain.ts";
+export const liveSectionSchema = z.enum(["basic", "menus", "staff", "hours", "rules", "seating"]);
 export type LiveSection = z.infer<typeof liveSectionSchema>;
-export const basicSchema = z.object({ name: shopSchema.shape.name, industry: shopSchema.shape.industry, description: shopSchema.shape.description, address: shopSchema.shape.address, notificationEmail: shopSchema.shape.notificationEmail, map: shopSchema.shape.map, region: shopSchema.shape.region });
-export const liveValue = (config: ShopConfig, section: LiveSection) => section === "basic" ? basicSchema.parse(config) : config[section];
+/** Sections the settings AI can propose; seat settings are edited by hand. */
+export type AiSection = Exclude<LiveSection, "seating">;
+export const basicSchema = z.object({ name: shopSchema.shape.name, industry: shopSchema.shape.industry, reservationsEnabled: shopSchema.shape.reservationsEnabled, description: shopSchema.shape.description, products: shopSchema.shape.products, address: shopSchema.shape.address, notificationEmail: shopSchema.shape.notificationEmail, map: shopSchema.shape.map, region: shopSchema.shape.region });
+const catalogSchema = z.object({ menus: shopSchema.shape.menus, catalogProducts: shopSchema.shape.catalogProducts });
+export function liveValue(config: ShopConfig, section: LiveSection) {
+  if (section === "basic") return basicSchema.parse(config);
+  if (section === "menus") return { menus: config.menus, catalogProducts: config.catalogProducts };
+  return config[section];
+}
 export function updateLiveValue(config: ShopConfig, section: LiveSection, value: unknown) {
+  // Older clients and pending saves send only the service array. Preserve their retail catalog.
+  if (section === "menus" && !Array.isArray(value)) {
+    const { menus, catalogProducts } = catalogSchema.parse(value);
+    return shopSchema.parse({ ...config, menus, ...(catalogProducts ? { catalogProducts } : {}) });
+  }
+  // Becoming a restaurant changes more than the basic fields: seats replace staff.
+  if (section === "basic") {
+    const basic = basicSchema.parse(value);
+    if (basic.industry === "restaurant" && config.industry !== "restaurant") return shopSchema.parse(asRestaurant({ ...config, ...basic, seating: undefined }));
+  }
   const updated = shopSchema.parse(section === "basic" ? { ...config, ...basicSchema.parse(value) } : { ...config, [section]: value, ...(section === "staff" ? { hours: withoutRemovedStaff(config.hours, value) } : {}), ...(section === "staff" &&(!config.staff.length || Array.isArray(value) && (!value.length || value.some(staff => staff?.id === ownerStaffId))) ? { ownerBooking: true } : {}) });
   const owner = config.staff.find(staff => staff.id === ownerStaffId);
   // Older name/photo-only screens omit this marker and send automatic opening

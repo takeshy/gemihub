@@ -1,6 +1,8 @@
+import { CloudFiles, useCloudFiles } from "./CloudFiles";
+import { ProductsInput } from "./ProductsInput";
 import { storefrontText } from "../shared/storefront-copy";
 import { setAiName, type AiName } from "./ai-name";
-import { primaryNavigationItems } from "../shared/navigation";
+import { primaryNavigationItems, storefrontScreenAvailable } from "../shared/navigation";
 import { InquiryFilePicker, useInquiryFiles } from "./InquiryFiles";
 import { serviceName } from "../shared/brand";
 import { Brand } from "./Brand";
@@ -23,7 +25,12 @@ import { StaffAccounts, StaffCalendar, StaffLogin, StaffPhoto } from "./StaffAcc
 import { Inquiries } from "./Inquiries";
 import type { ChatReference } from "../server/shop-chat";
 import { DateInput } from "./DateInput";
+import { SeatSettings } from "./SeatSettings";
+import { RestaurantMenuFields } from "./RestaurantMenuFields";
+import { SeatBoard } from "./SeatBoard";
+import { isLargeParty } from "../server/seats";
 import { CustomerRegistration } from "./CustomerRegistration";
+import { OwnerEmailLogin } from "./OwnerEmailLogin";
 import { CustomerEmailLogin } from "./CustomerEmailLogin";
 import type { MemberProfile } from "../server/customer-profile";
 import { BlogEditor, PublicBlog, RecentPosts, type Navigate } from "./Blog";
@@ -48,20 +55,22 @@ import { createRequestId } from "./request-id";
 import { dashboardTab, useDashboardNavigation } from "./dashboard-navigation";
 import React, { useCallback, useEffect, useState, useRef, useId } from "react";
 import { useApi } from "./api";
-import { bookableMenus, bookingStaff, bookingStaffName, bookingMenuName, bookingDates, menuSelection, menuAllowsOption, hoursText, specialDaysText, ownerStaffId, type ShopConfig, type Booking } from "../server/domain";
+import { allowsGuestInquiries, asRestaurant, bookableMenus, bookingStaff, bookingStaffName, bookingMenuName, bookingDates, canDisableReservations, reservationsEnabled, menuSelection, menuAllowsOption, hoursText, specialDaysText, ownerStaffId, type ShopConfig, type Booking } from "../server/domain";
 import type { Shop, User } from "../server/store";
 import "./style.css";
 import "./ManagementTypography.css";
 import { LegacyNotes } from "./LegacyNotes";
 import { JudgeStart, JudgeMenu, JudgeBar, AccessPassword } from "./JudgeAccess";
 import { ShopReset } from "./ShopReset";
+import { ThemeProposalNotice } from "./ThemeProposalNotice";
+import { blocksPublication, type ThemeProposalStatus } from "../shared/theme-proposal";
 import { ImageLibrary } from "./ImageLibrary";
 import { articleKinds } from "../shared/article-features";
 import { Admin } from "./Admin";
 import { Assistant } from "./Assistant";
 import type { PayPalAlertState } from "../server/paypal-ops";
 import type { OwnerIntegrationAlert } from "../server/integration-alerts";
-import { ShopAbout } from "./ShopAbout";
+import { ShopAbout, ProductList } from "./ShopAbout";
 import { Presentation } from "./Presentation";
 import type { ScreenId } from "../shared/screens";
 import { paid, createDisplay, useShopDisplay, ShopRegionContext } from "./money";
@@ -73,11 +82,15 @@ export type Plan = {
   approved: boolean;
   requiresSetup?: boolean;
   themeReview?: { attempts: number; approved: boolean; rendered?: boolean };
+  /** The shop's own AI design is being made separately and will be offered once ready. */
+  themeProposal?: true;
   chat?: ChatReference;
   base: number;
 };
 export type Inquiry = Omit<import("../server/customers").Inquiry, "shopId" | "at"> & { at?: string };
 export type Workspace = Shop & {
+  fileStorage?: "drive" | "gcs";
+  mailManagedByOperator?: boolean;
   domainConnection?: import("../shared/custom-domain").DomainConnection;
   domainAddress?: string;
   isOwner: boolean;
@@ -95,7 +108,7 @@ export type Workspace = Shop & {
   integrationAlerts?: OwnerIntegrationAlert[];
   publicUrl: string;
 };
-export type Session = { user: (User & { admin?: boolean }) | null; demo: boolean; aiName?: AiName; hosted?: string; invite?: boolean; judgeCustomer?: boolean; judgeOwnerAvailable?: boolean; judgePublished?: boolean; assistantVoice?: boolean };
+export type Session = { fileStorage?: "drive" | "gcs"; user: (User & { admin?: boolean }) | null; demo: boolean; aiName?: AiName; hosted?: string; invite?: boolean; judgeCustomer?: boolean; judgeOwnerAvailable?: boolean; judgePublished?: boolean; assistantVoice?: boolean };
 const weekdays = () => [tr("日"), tr("月"), tr("火"), tr("水"), tr("木"), tr("金"), tr("土")];
 export type AppProps = {
   path?: string;
@@ -114,6 +127,7 @@ export function App({
 }: AppProps = {}) {
   const navigate: Navigate = customNavigate || (href => location.assign(href));
   const api = useApi();
+  const [ownerLink] = useState(() => path === "/" ? new URLSearchParams(globalThis.location?.hash?.slice(1) || "").get("owner-login") || "" : "");
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -180,7 +194,7 @@ export function App({
     : null;
   const isPublic = !!match || !!session.hosted;
   return (
-    <>
+    <CloudFiles value={session.fileStorage === "gcs"}>
       {isPublic && <LanguageSwitcher />}
       {!isPublic && <header className="app-header">
         <Brand />
@@ -227,7 +241,7 @@ export function App({
             {notice}
           </div>
         )}
-        {/^\/judge\/[^/]+$/.test(path) ? (
+        {session.fileStorage === "gcs" && ownerLink ? <OwnerEmailLogin token={ownerLink}/> : /^\/judge\/[^/]+$/.test(path) ? (
           <JudgeStart invite={path.split("/")[2]} signedIn={!!(session.user?.judge || session.judgeCustomer || session.judgeOwnerAvailable)} run={run} />
         ) : path === "/judge-menu" && (session.user?.judge || session.judgeCustomer || session.judgeOwnerAvailable) ? (
           <JudgeMenu customer={session.user?.role !== "owner"} canReturnToOwner={session.judgeOwnerAvailable} run={run} />
@@ -290,12 +304,14 @@ export function App({
         <div className="busy" role="status">
           {tr("処理しています…")}</div>
       )}
-    </>
+    </CloudFiles>
   );
 }
 type Run = (fn: () => Promise<void>) => Promise<void>;
 function Landing({ demo, invite, run }: { demo: boolean; invite: boolean; run: Run }) {
   const api = useApi();
+  const cloudFiles = useCloudFiles();
+  const [demoEmail, setDemoEmail] = useState("");
   return (
     <div className="landing">
       <div className="eyebrow">{tr("小さなお店に、ぴったりの予約システム。")}</div>
@@ -306,6 +322,7 @@ function Landing({ demo, invite, run }: { demo: boolean; invite: boolean; run: R
       <p className="lead">
         {tr("メニューも、営業時間も、いつもの言葉で。")}<br />
         {tr("あなたのお店のルールに合う予約ページを、一緒に作ります。")}</p>
+      {cloudFiles && <OwnerEmailLogin/>}
       <a className="button primary" href="/auth/google">
         {tr("G　Google でお店をはじめる ")}<span>↗</span>
       </a>
@@ -321,6 +338,22 @@ function Landing({ demo, invite, run }: { demo: boolean; invite: boolean; run: R
           }
         >
           {tr("サロンのデモを試す →")}</button>
+      )}
+      {demo && (
+        <form className="demo-owner-login" onSubmit={event => {
+          event.preventDefault();
+          void run(async () => {
+            await api("/api/demo-login", { role: "owner", email: demoEmail.trim() });
+            location.reload();
+          });
+        }}>
+          <label htmlFor="demo-owner-email">{tr("デモ：店主のメールアドレスでログイン")}</label>
+          <div className="demo-owner-login-row">
+            <input id="demo-owner-email" type="email" required autoComplete="off" placeholder="akari-owner@example.com" value={demoEmail} onChange={event => setDemoEmail(event.target.value)} />
+            <button className="button" type="submit" disabled={!demoEmail.trim()}>{tr("ログイン")}</button>
+          </div>
+          <p className="small muted">{tr("デモモードだけの入口です。登録済みの店主のアドレスならそのお店の管理画面に、未登録のアドレスなら新しいお店として入ります。")}</p>
+        </form>
       )}
       <div className="hero-card">
         <span className="pill">{tr("あなたの言葉が、はじまり。")}</span>
@@ -412,6 +445,10 @@ function Dashboard({
   useEffect(() => { if (shop && session.user?.judge) onPublishedChange?.(!!shop.published); }, [shop?.id, !!shop?.published, session.user?.judge, onPublishedChange]);
   const creating = !!shop?.isOwner && !shop.published;
   const publiclyPublished = !!shop?.published && shop.publication !== "provisional";
+  const [designStatus, setDesignStatus] = useState<ThemeProposalStatus>("none");
+  useEffect(() => { setDesignStatus("none"); }, [shop?.id]);
+  const takesReservations = storefrontScreenAvailable(shop?.published, "reserve");
+  const defaultEditorScreen = takesReservations ? "reserve" : "about";
   const shopRegion = shop?.published ? regionOf(shop.published) : shop?.regionDefault || regionOf(null);
   // The dashboard needs a published configuration; staff of an unpublished shop start on their own page.
   const fallbackTab = shop?.published ? "dashboard" : "staff";
@@ -443,8 +480,8 @@ function Dashboard({
     if (allowed !== tab) navigation.visit(allowed, shop.id, undefined, undefined, true);
   }, [shop?.id, shop?.isOwner, view, tab, publiclyPublished]);
   useEffect(() => {
-    if (tab === "try" && view === "try") editorSelection.current = { screen: initialScreen || "reserve", article: initialArticleKey };
-  }, [tab, initialScreen, initialArticleKey]);
+    if (tab === "try" && view === "try") editorSelection.current = { screen: initialScreen || defaultEditorScreen, article: initialArticleKey };
+  }, [tab, view, initialScreen, initialArticleKey, defaultEditorScreen]);
   useEffect(() => { setPlan(undefined); }, [shop?.id]);
   const activePlan =
     shop?.plans.find(p => p.id === shop.publishingPlanId) || (plan && plan.base === shop?.revision && shop.plans.some((p) => p.id === plan.id)
@@ -452,10 +489,10 @@ function Dashboard({
       : shop?.plans.find(p => p.base === shop.revision && p.id === navigation.route.plan) || shop?.plans.filter((p) => p.base === shop.revision).at(-1));
   const request = (action: string, data: unknown = {}) =>
     api(`/api/shops/${shop.id}/${action}`, data);
-  const acceptPlan = async (p: Plan) => {
+  const acceptPlan = async (p: Plan, themeStartedAt?: number) => {
     const publication = !shop.published || shop.publication === "provisional" ? "provisional" : "public";
     await request(`plans/${p.id}/approve`);
-    await request(`plans/${p.id}/publish`, { publication });
+    await request(`plans/${p.id}/publish`, { publication, themeStartedAt });
     setPlan(undefined);
     await load();
     if (!shop.published) setTab("dashboard");
@@ -466,16 +503,16 @@ function Dashboard({
     ["assistant", "✳", tr("相談・質問")],
     ["configuration", "⚙", tr("設定")],
     ...(shop?.isOwner ? [["try", "✧", tr("AIとお店をつくる")]] : []),
-    ...(publiclyPublished ? [["bookings", "▦", tr("予約を管理")], ["customers", "♧", tr("お客様")], ["analytics", "▥", tr("分析")]] : []),
-    ...(publiclyPublished && shop?.isOwner ? [["coupons", "◇", tr("クーポン")]] : []),
-    ...(publiclyPublished && shop?.isOwner ? [["payments", currencyOf(shopRegion) === "USD" ? "$" : "¥", tr("決済・返金")], ["transfers", "↻", tr("キャンセル枠の再販売")]] : []),
+    ...(publiclyPublished && takesReservations ? [["bookings", "▦", tr("予約を管理")]] : []),
+    ...(publiclyPublished ? [["customers", "♧", tr("お客様")], ["analytics", "▥", tr("分析")]] : []),
+    ...(publiclyPublished && shop?.isOwner && takesReservations ? [["coupons", "◇", tr("クーポン")], ["payments", currencyOf(shopRegion) === "USD" ? "$" : "¥", tr("決済・返金")], ["transfers", "↻", tr("キャンセル枠の再販売")]] : []),
     ["inquiries", "✉", tr("お問い合わせ")],
     ...(articleKinds(shop?.published).length ? [["blog", "✎", articleKinds(shop?.published).length === 2 ? tr("ブログ・お知らせ") : articleKinds(shop?.published)[0] === "blogs" ? tr("ブログ") : tr("お知らせ")]] : []),
     ...(!shop?.isOwner ? [["staff", "♧", tr("自分のカレンダー")]] : []),
     ["manual", "?", tr("使い方")],
   ];
   const settingItems = [
-    ...(shop?.isOwner ? [["basic", "⌂", tr("お店の基本情報")], ["menus", "≡", tr("メニュー・料金")], ["staff", "♧", tr("スタッフ・勤務")], ["images", "▧", tr("画像管理")]] : []),
+    ...(shop?.isOwner ? [["basic", "⌂", tr("お店の基本情報")], ["menus", "≡", tr("メニュー・料金")], ...(shop.published?.industry === "restaurant" ? [] : [["staff", "♧", tr("スタッフ・勤務")]]), ["images", "▧", tr("画像管理")]] : []),
     ["settings", "⚙", tr("公開の設定")],
   ];
   const currentMenuLabel = view === "build" && shop?.published ? tr("ページ追加・機能変更") : [...menuItems, ...settingItems].find(([id]) => id === view)?.[2];
@@ -564,12 +601,16 @@ function Dashboard({
               <Manual />
             ) : (
               <>
+                {shop.published && shop.isOwner && <ThemeProposalNotice key={shop.id} shopId={shop.id} reload={load} onStatusChange={setDesignStatus} />}
                 {shop.published && shop.publication === "provisional" && <section className="notice publication-status" aria-label={tr("公開状態")}>
                   <div className="publication-status-top"><div><h2>{tr("仮公開中")}</h2>
-                  <p>{tr("ページを用意したGoogleアカウントでログインした本人だけが見られます。")}</p></div>
+                  <p>{tr("ページを用意した店主だけがログインして見られます。")}</p></div>
                   {shop.isOwner && <div className="publication-next-step"><b>{tr("お客様への公開はこちら")}</b>
-                    <a className="button primary" data-publication-preview-link href={`/publication-preview/${shop.id}`}>{tr("画面を確認して本番公開へ ")}<span aria-hidden="true">→</span></a>
-                    <p>{tr("次の画面で表示を確かめてから、本番公開できます。")}</p>
+                    {blocksPublication(designStatus)
+                      ? <><button type="button" className="primary" disabled aria-describedby="publication-design-wait">{tr("画面を確認して本番公開へ ")}<span aria-hidden="true">→</span></button>
+                        <p id="publication-design-wait">{designStatus === "generating" ? tr("お店専用のデザインができあがるまで、本番公開はお待ちください。") : tr("上のお知らせでデザインを決めると、本番公開へ進めます。")}</p></>
+                      : <><a className="button primary" data-publication-preview-link href={`/publication-preview/${shop.id}`}>{tr("画面を確認して本番公開へ ")}<span aria-hidden="true">→</span></a>
+                        <p>{tr("次の画面で表示を確かめてから、本番公開できます。")}</p></>}
                   </div>}</div>
                   <p>{tr("スタッフ・メニュー・料金・営業時間などは、それぞれの設定メニューで更新できます。")}</p>
                   <p className="editing-guidance">{tr("デザインは各画面の編集画面で更新してください。")}<button className="text-button" onClick={() => setTab("try")}>{tr("AIとお店をつくる →")}</button><br />{tr("全体的な表示や機能の修正は")}<button className="text-button" onClick={() => setTab("build")}>{tr("ページ追加・機能変更")}</button>{tr("で相談できます。")}</p>
@@ -595,7 +636,13 @@ function Dashboard({
                 )}
                 {view === "assistant" && shop.published && <ConsultationWorkspace key={`${shop.id}:${session.user?.email}`} shopId={shop.id} email={session.user!.email} active selected={selectedConversation} revision={consultationRevision} onSelect={selectConsultation}>{selectedConversation ? <Assistant key={`${shop.id}:${session.user?.email}:${selectedConversation}`} conversationId={selectedConversation} initialQuestion={assistantQuestion?.shopId === shop.id && assistantQuestion.conversationId === selectedConversation ? assistantQuestion.question : undefined} onInitialQuestionConsumed={() => setAssistantQuestion(undefined)} onConversationChange={() => setConsultationRevision(value => value + 1)} shop={shop} userEmail={session.user?.email || ""} voice={!!session.assistantVoice} acceptPlan={acceptPlan} reload={load} /> : <section className="panel"><h2>{tr("相談・質問")}</h2><p>{tr("左の「＋新規の相談」から相談を始められます。")}</p></section>}</ConsultationWorkspace>}
                 {view === "analytics" && <ShopAnalytics shopId={shop.id} />}
-                {view === "basic" && shop.isOwner && <section className="basic-settings" aria-label={tr("お店の基本情報と予約の設定")}>{(["basic","hours","rules"] as const).map(section=><LiveSettings key={`${shop.id}-${section}`} shop={shop} section={section} reload={load}/>)}</section>}
+                {view === "basic" && shop.isOwner && <section className="basic-settings" aria-label={takesReservations ? tr("お店の基本情報と予約の設定") : tr("お店の基本情報")}>{(shop.published?.industry === "restaurant" ? ["basic","seating","hours","rules"] as const : ["basic","hours","rules"] as const).filter(section => takesReservations || (section !== "rules" && section !== "seating")).map(section=><LiveSettings key={`${shop.id}-${section}`} shop={shop} section={section} reload={load}/>)}
+                  {session.user?.role === "owner" && session.user.shopId === shop.id && !session.user.judge && !session.user.legacyNotes && !session.user.accessPending && <section className="panel shop-reset-panel" aria-labelledby="shop-reset-panel-title">
+                    <h2 id="shop-reset-panel-title">{tr("お店を最初から作り直す")}</h2>
+                    <p className="small muted">{tr("今のお店を閉じて、AIと最初からお店をつくり直します。実行する前に確認の画面が出ます。")}</p>
+                    <ShopReset shopId={shop.id} navigate={href => location.assign(href)} label={tr("お店を最初から作り直す")} className="danger" />
+                  </section>}
+                </section>}
                 {view === "menus" && shop.isOwner && <LiveSettings key={`${shop.id}-menus`} shop={shop} section="menus" reload={load} />}
                 {view === "coupons" && shop.isOwner && shop.published && <Coupons key={shop.id} shopId={shop.id} config={shop.published}/>}
                 {view === "staff" && <>{shop.isOwner && <><LiveSettings key={`${shop.id}-staff`} shop={shop} section="staff" reload={load} /><StaffAccounts key={`${shop.id}-${shop.revision}`} shop={shop} onSaved={load}/></>}{!shop.isOwner && <><StaffCalendar key={shop.id} shop={shop} onSaved={load}/><StaffPhoto shop={shop} reload={load}/></>}</>}
@@ -623,7 +670,7 @@ function Dashboard({
             )}
           </>
         )}
-        {shop?.isOwner && shop.published && <div hidden={view !== "try"}><LocalPreview key={shop.id} active={view === "try"} changesSelected={view === "build"} onChooseChanges={() => setTab("build")} initialScreen={tab === "try" ? initialScreen || "reserve" : undefined} initialArticleKey={tab === "try" ? initialArticleKey : undefined} onScreenChange={(screen, article) => { closeMobileMenu(); editorSelection.current = { screen, article }; navigation.visit("try", shop.id, screen, article); }} shop={shop} email={session.user!.email} reload={load} sidebar={treeHost} /></div>}
+        {shop?.isOwner && shop.published && <div hidden={view !== "try"}><LocalPreview key={shop.id} active={view === "try"} changesSelected={view === "build"} onChooseChanges={() => setTab("build")} initialScreen={tab === "try" ? initialScreen || defaultEditorScreen : undefined} initialArticleKey={tab === "try" ? initialArticleKey : undefined} onScreenChange={(screen, article) => { closeMobileMenu(); editorSelection.current = { screen, article }; navigation.visit("try", shop.id, screen, article); }} shop={shop} email={session.user!.email} reload={load} sidebar={treeHost} /></div>}
       </section>
     </div>
     </ShopRegionContext.Provider>
@@ -670,6 +717,7 @@ export function ConfigSummary({ config: c }: { config: ShopConfig }) {
             <b>{yen(m.price)}</b>
           </div>
         ))}
+      <ProductList config={c} />
       <details>
         <summary>{tr("スタッフと予約の決まりを見る")}</summary>
         <h4>{tr("スタッフが働く日と時間")}</h4>
@@ -724,12 +772,16 @@ export function ConfigEditor({
   config: ShopConfig;
   shopId?: string;
   onImageUploading?: (busy: boolean) => void;
-  section?: "basic" | "profile" | "menus" | "staff" | "hours" | "rules";
+  section?: "basic" | "profile" | "menus" | "staff" | "hours" | "rules" | "seating";
   onChange: (c: ShopConfig) => void;
 }) {
   const [showHiddenMenus, setShowHiddenMenus] = useState(false);
+  const products = c.catalogProducts || [];
+  const restaurant = c.industry === "restaurant";
   const put = <K extends keyof ShopConfig>(k: K, v: ShopConfig[K]) =>
     set({ ...c, [k]: v });
+  const updateProduct = (id: string, change: Partial<(typeof products)[number]>) =>
+    put("catalogProducts", products.map(product => product.id === id ? { ...product, ...change } : product));
   const owner = bookingStaff(c).find(staff => staff.id === ownerStaffId);
   const putOwner = (value: Partial<Omit<ShopConfig["staff"][number], "id">>) => {
     if (owner) set({ ...c, ownerBooking: true, staff: [...c.staff.filter(staff => staff.id !== ownerStaffId), { ...owner, ...value }] });
@@ -745,15 +797,18 @@ export function ConfigEditor({
           <select
             value={c.industry}
             onChange={(e) =>
-              put("industry", e.target.value as ShopConfig["industry"])
+              set(asRestaurant({ ...c, industry: e.target.value as ShopConfig["industry"] }))
             }
           >
             <option value="nail">{tr("ネイルサロン")}</option>
             <option value="hair">{tr("美容室")}</option>
+            <option value="restaurant">{tr("飲食店")}</option>
             <option value="other">{tr("その他")}</option>
           </select>
         </Field>
       </div>
+      {canDisableReservations(c.industry) && (!section || section === "basic" || section === "profile") && <label className="check-field"><input type="checkbox" checked={reservationsEnabled(c)} onChange={event => put("reservationsEnabled", event.target.checked)} />{tr("このサイトで予約を受け付ける")}</label>}
+      {c.industry === "restaurant" && c.reservationsEnabled !== false && section === "basic" && <p className="notice" role="status">{tr("飲食店として保存すると、予約はスタッフではなく席数で受け付けます。席の設定を用意し、材料が未入力のメニューは非表示にします。保存後に「席の設定」と「メニュー・料金」を確認してください。")}</p>}
       <Field label={tr("お店の紹介")}>
         <textarea
           value={c.description}
@@ -766,6 +821,9 @@ export function ConfigEditor({
           onChange={(e) => put("address", e.target.value)}
         />
       </Field>
+      {c.industry === "other" && <Field label={tr("扱っている品（1行に1つ）")}>
+        <ProductsInput value={c.products} onChange={names => put("products", names)} />
+      </Field>}
       <label className="check-field">
         <input type="checkbox" checked={!!c.map?.enabled} onChange={(e) => put("map", { enabled: e.target.checked, query: c.map?.query || "" })} />
         {tr("アクセスに Google マップを表示する")}
@@ -817,7 +875,7 @@ export function ConfigEditor({
             }
           />
           </Field>
-          <Field label={tr("所要時間（分）")}>
+          <Field label={restaurant ? tr("目安の時間（分）") : tr("所要時間（分）")}>
             <input
               type="number"
               min="15"
@@ -862,15 +920,15 @@ export function ConfigEditor({
               }
             />
             <span>{tr("有効")}</span></label>
-        </div>{!m.optionFor && <label className="check-field"><input type="checkbox" checked={m.transferable !== false} onChange={event => put("menus", c.menus.map((menu, index) => {
+        </div>{!restaurant && !m.optionFor && <label className="check-field"><input type="checkbox" checked={m.transferable !== false} onChange={event => put("menus", c.menus.map((menu, index) => {
           if (index !== i) return menu;
           const { transferable: _transferable, ...rest } = menu;
           return event.target.checked ? rest : { ...rest, transferable: false };
-        }))} /><span>{tr("キャンセル後に代わりの予約を受け付ける（指名・事前カウンセリング前提なら外す）")}</span></label>}<label className="check-field"><input type="checkbox" checked={m.optionFor !== undefined} onChange={event => put("menus", c.menus.map((menu,index) => {
+        }))} /><span>{tr("キャンセル後に代わりの予約を受け付ける（指名・事前カウンセリング前提なら外す）")}</span></label>}{!restaurant && <label className="check-field"><input type="checkbox" checked={m.optionFor !== undefined} onChange={event => put("menus", c.menus.map((menu,index) => {
           if (index !== i) return menu;
           if (event.target.checked) return { ...menu, optionFor: [] };
           const { optionFor: _for, optionForAll: _all, optionGroup: _group, ...standalone } = menu; return standalone;
-        }))}/><span>{tr("ほかのメニューに追加して予約する（単独予約不可）")}</span></label>
+        }))}/><span>{tr("ほかのメニューに追加して予約する（単独予約不可）")}</span></label>}
         {m.optionFor && <fieldset className="menu-option-settings">
           <legend>{tr("追加できるメニュー")}</legend>
           <label className="check-field"><input type="checkbox" checked={!!m.optionForAll} onChange={event => put("menus", c.menus.map((menu,index) => {
@@ -881,6 +939,7 @@ export function ConfigEditor({
           {!m.optionForAll && <div className="checkboxes">{c.menus.filter(base => base.id !== m.id && !base.optionFor).map(base => <label key={base.id}><input type="checkbox" checked={m.optionFor!.includes(base.id)} onChange={event => put("menus", c.menus.map((menu,index) => index === i ? {...menu,optionFor:event.target.checked?[...m.optionFor!,base.id]:m.optionFor!.filter(id=>id!==base.id)} : menu))}/>{base.name}</label>)}</div>}
           <Field label={tr("選択グループ（同じグループは1つまで・任意）")}><input value={m.optionGroup || ""} maxLength={80} onChange={event=>put("menus",c.menus.map((menu,index)=>index===i?{...menu,optionGroup:event.target.value||undefined}:menu))}/></Field><p className="small muted">{tr("例：当店オフと他店オフを同じグループにすると、予約時にどちらか1つを選べます。料金と所要時間は通常メニューに加算されます。")}</p>
         </fieldset>}
+        {restaurant && <RestaurantMenuFields menu={m} onChange={next => put("menus", c.menus.map((menu, index) => index === i ? next : menu))} />}
         {shopId && <MenuImageEditor shopId={shopId} imageId={m.imageId} name={m.name} uploading={onImageUploading} change={imageId => put("menus", c.menus.map((menu, index) => index === i ? { ...menu, imageId } : menu))} />}</div>
       ))}
       <button
@@ -891,14 +950,30 @@ export function ConfigEditor({
             {
               id: `menu-${Date.now()}`,
               name: tr("新しいコース"),
-              duration: 60,
+              duration: restaurant ? 120 : 60,
               price: 5000,
               active: section === "menus" ? false : true,
+              ...(restaurant ? { kind: "course" as const } : {}),
             },
           ]);
         }}
       >
         {tr("＋ メニューを追加")}</button>
+      <h3>{tr("商品一覧")}</h3>
+      {products.filter(product => showHiddenMenus || product.active).map(product => (
+        <div className="menu-edit-block" key={product.id}><div className="edit-row">
+          <Field label={tr("商品名")}>
+            <input value={product.name} maxLength={100} onChange={e => updateProduct(product.id, { name: e.target.value })} />
+          </Field>
+          <Field label={tr("料金（{0}）", currencyOf(regionOf(c)) === "USD" ? tr("ドル") : tr("円"))}>
+            <input type="number" min="0" step={currencyOf(regionOf(c)) === "USD" ? "0.01" : "1"} value={product.price} onChange={e => updateProduct(product.id, { price: +e.target.value })} />
+          </Field>
+          <label className="check-field"><input type="checkbox" checked={product.active} onChange={e => updateProduct(product.id, { active: e.target.checked })} /><span>{tr("有効")}</span></label>
+        </div></div>
+      ))}
+      <button type="button" disabled={products.length >= 50} onClick={() => put("catalogProducts", [
+        ...products, { id: `product-${createRequestId()}`, name: tr("新しい商品"), price: 0, active: true },
+      ])}>{tr("＋ 商品を追加")}</button>
       </>}
       {(!section || section === "profile") && <>
       <h3>{tr("ページの見た目")}</h3>
@@ -1021,15 +1096,16 @@ export function ConfigEditor({
           }
         />
       </Field>
-      <SpecialDays hours={c.hours} staff={bookingStaff(c)} onChange={specialDays => put("hours", { ...c.hours, specialDays })} />
+      <SpecialDays hours={c.hours} staff={bookingStaff(c)} timeZone={regionOf(c).timeZone} onChange={specialDays => put("hours", { ...c.hours, specialDays })} />
       </>}
+      {section === "seating" && <SeatSettings config={c} onChange={seating => put("seating", seating)} />}
       {(!section || section === "rules") && <>
       <h3>{tr("予約のルール")}</h3>
-      <p className="muted">{tr("お客様が予約時に、指名なしまたは希望するスタッフを選べます。")}</p>
+      {!restaurant && <p className="muted">{tr("お客様が予約時に、指名なしまたは希望するスタッフを選べます。")}</p>}
       <div className="form-grid">
         {(
           [
-            ["interval", tr("予約枠の間隔（分）")],
+            ...(!restaurant ? [["interval", tr("予約枠の間隔（分）")] as const] : []),
             ["advanceDays", tr("何日先まで予約できるか")],
             ["leadMinutes", tr("開始何分前まで予約できるか")],
             ...(!c.rules.payment?.enabled ? [["cancelHours", tr("開始何時間前までキャンセルできるか")] as const] : []),
@@ -1101,6 +1177,7 @@ function Reservations({
   const [date, setDate] = useState(() => shopToday());
   const [staff, setStaff] = useState("");
   const [selectedId, setSelectedId] = useState("");
+  const restaurant = shop.published?.industry === "restaurant";
   const selectedBooking = shop.bookings.find(booking => booking.id === selectedId);
   const visibleBookings = shop.bookings.filter(b => (!date || dateIn(b.start, displayTimeZone()) === date) && (!staff || b.staffId === staff));
   const bookingPages = usePagination(visibleBookings, JSON.stringify([shop.id, date, staff]));
@@ -1123,14 +1200,15 @@ function Reservations({
         >
           {tr("更新")}</button>
       </div>
-      {shop.published && <PhoneBooking key={shop.id} shopId={shop.id} config={shop.published} reload={reload} />}
+      {shop.published && !restaurant && <PhoneBooking key={shop.id} shopId={shop.id} config={shop.published} reload={reload} />}
+      {shop.published && restaurant && date && <SeatBoard config={shop.published} bookings={shop.bookings} date={date} />}
       <div className="filters reservation-filters">
         <Field label={tr("日付（{0}）", timeZoneLabel)}>
           <DateInput aria-label={tr("日付（{0}）", timeZoneLabel)}
             value={date}
             onValueChange={value => setDate(value)} />
         </Field>
-        <Field label={tr("スタッフ")}>
+        {!restaurant && <Field label={tr("スタッフ")}>
           <select value={staff} onChange={(e) => setStaff(e.target.value)}>
             <option value="">{tr("すべて")}</option>
             {(shop.published ? bookingStaff(shop.published) : []).map((p) => (
@@ -1139,7 +1217,7 @@ function Reservations({
               </option>
             ))}
           </select>
-        </Field>
+        </Field>}
         <div className="reservation-filter-actions">
         <button onClick={() => setDate(shopToday())}>{tr("今日")}</button>
         <button
@@ -1186,9 +1264,15 @@ function Reservations({
                   </div>
                 </div>
                 <dl className="reservation-booking-summary">
-                  <div><dt>{tr("メニュー")}</dt><dd>{bookingMenuName(shop.published, b)}</dd></div>
-                  <div><dt>{tr("スタッフ")}</dt><dd>{bookingStaffName(shop.published, b.staffId)}</dd></div>
+                  <div><dt>{b.partySize ? tr("コース") : tr("メニュー")}</dt><dd>{bookingMenuName(shop.published, b)}</dd></div>
+                  {b.partySize ? <>
+                    <div><dt>{tr("人数")}</dt><dd>{tr("{0}名", b.partySize)}{isLargeParty(shop.published || {}, b.partySize) && <> <span className="status transfer">{tr("宴会")}</span></>}</dd></div>
+                    <div><dt>{tr("利用時間")}</dt><dd>{tr("{0}分", b.durationMinutes)}</dd></div>
+                    {!!b.price && <div><dt>{tr("合計（店頭払い）")}</dt><dd>{yen(b.price)}</dd></div>}
+                  </> : <div><dt>{tr("スタッフ")}</dt><dd>{bookingStaffName(shop.published, b.staffId)}</dd></div>}
                 </dl>
+                {b.dietaryNote && <p className="pre-wrap"><b>{tr("食事の注記")}</b><br />{b.dietaryNote}</p>}
+                {b.contact && <p className="small">{tr("連絡先")}: {[b.contact.email, b.contact.phone].filter(Boolean).join(" / ")}</p>}
                 {!b.phone && <span className="small muted reservation-booking-email">{b.customer}</span>}
                 {b.phone && <p><span className="status transfer">{tr("電話予約")}</span> <a href={`tel:${b.phone}`}>{b.phone}</a> · {tr("店頭で現金払い：{0}", yen(b.price))}</p>}
                 {(() => {
@@ -1289,7 +1373,10 @@ function Settings({
       </section>}
       {shop.isOwner && <section className="shop-export" aria-label={tr("お店のデータを書き出す")}>
         <h3>{tr("お店のデータを書き出す")}</h3>
-        <p>{tr("設定や記録をまとめて保存できます。CSVはスプレッドシートでも開けます。写真・添付ファイルの本体はGoogle Driveに保存されています。")}</p>
+        {shop.fileStorage === "gcs" ? <>
+          <p>{tr("画像・添付・書き出しファイルはCloud Storageに保存します。ZIPには設定・記録とファイルの実体を含めます。CSVはスプレッドシートでも開けます。")}</p>
+          <a className="button primary" download href={`/api/shops/${shop.id}/export?format=zip`}>{tr("ファイルもまとめて保存（ZIP）")}</a>
+        </> : <p>{tr("設定や記録をまとめて保存できます。CSVはスプレッドシートでも開けます。写真・添付ファイルの本体はGoogle Driveに保存されています。")}</p>}
         <a className="button" download href={`/api/shops/${shop.id}/export?format=json`}>{tr("まとめて保存（JSON）")}</a>
         <label>{tr("CSVで保存するデータ")}<select aria-label={tr("CSVで保存するデータ")} value={exportTable} onChange={event => setExportTable(event.target.value)}>
           {[["bookings", tr("予約")], ["customers", tr("お客様")], ["inquiries", tr("お問い合わせ")], ["inquiryInteractions", tr("お問い合わせのやりとり")], ["customerNotes", tr("お客様メモ")], ["members", tr("家族・スタッフ")], ["posts", tr("ブログ・お知らせ")], ["menus", tr("メニュー・料金")], ["staff", tr("スタッフ・勤務")]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -1410,6 +1497,7 @@ export function PublicShop({
   const [data, setData] = useState<{
     config: ShopConfig;
     shopId: string;
+    previousBookings?: boolean;
     authUrl?: string;
     googleAuthUrl?: string;
     publication?: "provisional" | "public";
@@ -1451,17 +1539,24 @@ export function PublicShop({
   useEffect(() => { setPaymentConsent(false); }, [menu, optionIds, data?.config.rules.payment, selected, couponId, coupons]);
 
   const [message, setMessage] = useState("");
+  const [replyEmail, setReplyEmail] = useState("");
   const inquiryFiles = useInquiryFiles();
   const inquiryPending = useRef<{ serialized: string; requestId: string } | undefined>(undefined);
   const inquirySending = useRef(false);
   const [bookingMessage, setBookingMessage] = useState("");
-  const [pane, setPane] = useState(initialPane || (session.user ? "mine" : "about"));
+  const [requestedPane, setPane] = useState(initialPane || (session.user ? "mine" : "about"));
   const [completedBooking, setCompletedBooking] = useState<Booking>();
   const [requestId, setRequestId] = useState(() => createRequestId());
   // In demo mode the server lets every visitor book as a shared demo customer, with no sign-in.
   const shopper = session.user?.role === "customer" && session.user.shopId === data?.shopId ? session.user : data?.demoCustomer;
   const isCustomer = !!shopper;
   const confirmed = completedBooking && isCustomer && completedBooking.customer === shopper?.email && completedBooking.shopId === data?.shopId ? completedBooking : undefined;
+  const acceptsBookings = storefrontScreenAvailable(data?.config, "reserve");
+  const canManageBookings = storefrontScreenAvailable(data?.config, "mine", data?.previousBookings);
+  const paymentParams = new URLSearchParams(search);
+  const paymentReturn = (paymentParams.has("checkout") || paymentParams.has("transfer")) && ["return", "cancel"].includes(paymentParams.get("paypal") || "");
+  const pane = storefrontScreenAvailable(data?.config, requestedPane, data?.previousBookings) || (paymentReturn && requestedPane === "mine") || (confirmed && requestedPane === "reserve")
+    ? requestedPane : "about";
   const lastActivity = useRef("");
   const lastPageView = useRef("");
   useEffect(() => {
@@ -1484,6 +1579,13 @@ export function PublicShop({
     const visitorId = browserVisitorId(slug);
     void api(`${base}/booking-events`, { event, ...(visitorId ? { visitorId } : {}), ...(staffId ? { staffId } : {}) }, { keepalive: true }).catch(() => {});
   }
+  useEffect(() => {
+    // A restaurant reserves by seats on its own page, where its reservation assistant also lives.
+    // replace, not assign: Back from the reservation page must not land on a pane that sends the visitor forward again.
+    if (pane !== "reserve" || data?.config.industry !== "restaurant") return;
+    if (location.pathname.startsWith(`/s/${slug}`)) location.replace(`/s/${encodeURIComponent(slug)}/reserve`);
+    else if (session.hosted && location.pathname === "/") location.replace("/reserve");
+  }, [pane, data?.config.industry]);
   useEffect(() => {
     if (!isCustomer || !data || data.isOperator || data.paymentSimulation || category || pageSlug || confirmed || location.protocol === "file:") { lastActivity.current = ""; return; }
     const event = pane === "reserve" ? "reserve_view" : pane === "mine" ? "mypage_view" : "";
@@ -1510,7 +1612,7 @@ export function PublicShop({
     }
   }, [pane, confirmed, data?.shopId]);
   const loadMine = async () => {
-    if (isCustomer) {
+    if (isCustomer && (canManageBookings || paymentReturn)) {
       const [bookings, pending, transfers, waitlist, wallet] = await Promise.all([api<Booking[]>(`${base}/bookings`), api<PendingCheckout[]>(`${base}/checkouts`), api<MyTransfers>(`${base}/transfers/mine`), api<SlotWish[]>(`${base}/waitlist`), api<CouponWalletItem[]>(`${base}/coupons`)]);
       setMine(bookings); setCheckouts(pending); setMyTransfers(transfers); setWishes(waitlist);
       setCoupons(wallet);
@@ -1558,11 +1660,11 @@ export function PublicShop({
     run(async () => { await confirmTransfer(id, action === "cancel"); });
   }, [isCustomer, data?.shopId, search]);
   useEffect(() => {
-    if (!data || pane !== "reserve" || category || pageSlug || confirmed) return;
+    if (!data || !reservationsEnabled(data.config) || pane !== "reserve" || category || pageSlug || confirmed) return;
     let cancelled = false;
     api<TransferListing[]>(`${base}/transfers`).then(result => { if (!cancelled) setListings(result); }).catch(() => { if (!cancelled) setListings([]); });
     return () => { cancelled = true; };
-  }, [base, data?.shopId, pane, category, pageSlug, confirmed, session.user?.email]);
+  }, [base, data?.shopId, data?.config.reservationsEnabled, pane, category, pageSlug, confirmed, session.user?.email]);
   useEffect(() => {
     if (!isCustomer || !data) return;
     const params = new URLSearchParams(search || "");
@@ -1591,7 +1693,7 @@ export function PublicShop({
     });
   }, [base]);
   useEffect(() => {
-    if (!data || !isCustomer || data.registrationRequired || category || pageSlug || pane !== "reserve" || confirmed) return;
+    if (!data || !reservationsEnabled(data.config) || !isCustomer || data.registrationRequired || category || pageSlug || pane !== "reserve" || confirmed) return;
     const selection = menuSelection(data.config, menu, optionIds);
     if (optionIds.length && !selection) { setOptionIds([]); return; }
     if (
@@ -1633,7 +1735,7 @@ export function PublicShop({
   }, [requestedDate, automaticDate, menu, optionIds, staff, data, category, pageSlug, pane, confirmed, isCustomer, shopper?.email, timesRetry]);
   useEffect(() => {
     run(loadMine);
-  }, [isCustomer]);
+  }, [isCustomer, canManageBookings, paymentReturn, data?.shopId]);
   if (!data)
     return <div className="loading">{tr("お店のページを準備しています…")}</div>;
   const c = data.config;
@@ -1728,7 +1830,7 @@ export function PublicShop({
               )}
               <TransferHistory selling={myTransfers.selling} />
               <WaitlistWishes base={base} config={c} wishes={wishes} busy={busy} run={run} reload={loadMine} />
-              <CouponWallet items={coupons} config={c} onUse={id => {
+              {acceptsBookings && <CouponWallet items={coupons} config={c} onUse={id => {
                 setCouponId(id); setPaymentConsent(false); setRequestId(createRequestId()); setCompletedBooking(undefined);
                 if (leavePaymentReturn("reserve",id)) return;
                 if (!onPaneChange) {
@@ -1738,7 +1840,7 @@ export function PublicShop({
                 focusCouponBooking.current = true;
                 setPane("reserve");
                 if (onPaneChange) onPaneChange("reserve");
-              }}/>
+              }}/>}
             </div>
   );
   const bookingSection = () => confirmed ? <BookingComplete booking={confirmed} config={c} simulation={data.paymentSimulation} onMine={() => {
@@ -1919,6 +2021,8 @@ export function PublicShop({
             </div>
             </>
   );
+  const guestInquiry = allowsGuestInquiries(c) && !isCustomer;
+  const showCustomerLogin = c.industry !== "restaurant" && canManageBookings;
   const contactForm = () => (
             <form
               className="panel contact-form"
@@ -1928,7 +2032,7 @@ export function PublicShop({
                 inquirySending.current = true;
                 run(async () => {
                   try {
-                    const fields = { name, message, ...await inquiryFiles.read() };
+                    const fields = { name, message, ...(guestInquiry ? { email: replyEmail.trim() } : {}), ...await inquiryFiles.read() };
                     const serialized = JSON.stringify(fields);
                     const requestId = inquiryPending.current?.serialized === serialized ? inquiryPending.current.requestId : createRequestId();
                     inquiryPending.current = { serialized, requestId };
@@ -1951,8 +2055,10 @@ export function PublicShop({
                 />
               </Field>
               <Field label={tr("メールアドレス")}>
-                <input aria-label={tr("メールアドレス")} type="email" autoComplete="email" required readOnly value={shopper?.email || session.user?.email || ""} />
-                <small className="muted">{shopper || session.user ? tr("認証済みのメールアドレスです。返信はこちらに届きます。") : tr("ログインすると、お名前とメールアドレスが自動入力されます。")}</small>
+                <input aria-label={tr("メールアドレス")} type="email" autoComplete="email" required
+                  readOnly={!guestInquiry} maxLength={254} value={guestInquiry ? replyEmail : shopper?.email || session.user?.email || ""}
+                  onChange={e => setReplyEmail(e.target.value)} />
+                <small className="muted">{guestInquiry ? tr("お店からの返信を受け取るメールアドレスを入力してください。") : shopper || session.user ? tr("認証済みのメールアドレスです。返信はこちらに届きます。") : tr("ログインすると、お名前とメールアドレスが自動入力されます。")}</small>
               </Field>
               <Field label={tr("ご相談内容")}>
                 <textarea
@@ -1965,7 +2071,7 @@ export function PublicShop({
               <InquiryFilePicker selection={inquiryFiles} disabled={busy} />
               <button
                 className="primary"
-                disabled={busy || (!isCustomer)}
+                disabled={busy || (!guestInquiry && !isCustomer)}
               >
                 {tr("お問い合わせを送る →")}</button>
             </form>
@@ -1973,10 +2079,10 @@ export function PublicShop({
   return (
     <ShopRegionContext.Provider value={regionOf(c)}>
     <div className={`public-shop accent-${c.appearance?.accent || "sage"} layout-${c.appearance?.layout || "standard"}${hasThemeFrame(c.appearance?.theme) ? " custom-theme" : ""}`}>
-      {data.publication === "provisional" && <div className="preview-banner">{tr("仮公開中 · このページを用意したGoogleアカウントでログインした本人だけが表示できます。")}</div>}
+      {data.publication === "provisional" && <div className="preview-banner">{tr("仮公開中 · このページを用意した店主だけがログインして表示できます。")}</div>}
       {!hideHeader && <SiteHeader config={c} imageBase={`${base}/images`}>
       <nav className="public-nav">
-        {primaryNavigationItems(c).map(({ pane: id, label }) => (
+        {primaryNavigationItems(c, data.previousBookings).map(({ pane: id, label }) => (
           <button
             className={!category && !pageSlug && pane === id ? "active" : ""}
             onClick={() =>
@@ -2001,12 +2107,16 @@ export function PublicShop({
       </nav>
       </SiteHeader>}
       <ThemeBody config={c} imageBase={`${base}/images`}>
-      {!hideHeader&&!isCustomer&&<section id="customer-signin" tabIndex={-1} className="public-auth" aria-label={tr("会員登録・ログイン")}>
-        <div className="public-auth-intro"><strong>{tr("ご予約をご利用の方へ")}</strong><p>{data.googleAuthUrl ? tr("メールアドレスまたはGoogleアカウントでご利用いただけます。") : tr("メールアドレスでご利用いただけます。")}</p></div>
-        <div className="public-auth-actions"><div><span>{tr("初めての方")}</span><button className="primary" onClick={() => setEmailLoginOpen(true)}>{tr("会員登録")}</button></div><div><span>{tr("登録済みの方")}</span><button onClick={() => setEmailLoginOpen(true)}>{tr("ログイン")}</button></div></div>
+      {!hideHeader&&!isCustomer&&showCustomerLogin&&<section id="customer-signin" tabIndex={-1} className="public-auth" aria-label={acceptsBookings ? tr("会員登録・ログイン") : tr("ログイン")}>
+        <div className="public-auth-intro">
+          <strong>{!acceptsBookings ? tr("ログイン") : !category && !pageSlug && pane === "contact" ? tr("お問い合わせを送るにはログインしてください")
+            : !category && !pageSlug && pane === "reserve" ? tr("ご予約をご利用の方へ") : tr("会員登録・ログイン")}</strong>
+          <p>{data.googleAuthUrl ? tr("メールアドレスまたはGoogleアカウントでご利用いただけます。") : tr("メールアドレスでご利用いただけます。")}</p>
+        </div>
+        <div className="public-auth-actions">{acceptsBookings && <div><span>{tr("初めての方")}</span><button className="primary" onClick={() => setEmailLoginOpen(true)}>{tr("会員登録")}</button></div>}<div><span>{tr("登録済みの方")}</span><button onClick={() => setEmailLoginOpen(true)}>{tr("ログイン")}</button></div></div>
       </section>}
-      <CustomerEmailLogin base={base} shopName={c.name} googleAuthUrl={data.googleAuthUrl} open={emailLoginOpen} onClose={() => setEmailLoginOpen(false)}/>
-      {isCustomer && data.registrationRequired ? <CustomerRegistration base={base} email={shopper!.email} name={shopper!.name} profile={data.customerProfile} onSaved={profile => { setData(current => current && { ...current, customerProfile: profile, registrationRequired: false }); setName(profile.name); setPane("reserve"); }} /> : pageSlug ? (
+      {showCustomerLogin && <CustomerEmailLogin loginOnly={!acceptsBookings} base={base} shopName={c.name} googleAuthUrl={data.googleAuthUrl} open={emailLoginOpen} onClose={() => setEmailLoginOpen(false)}/>}
+      {showCustomerLogin && isCustomer && data.registrationRequired ? <CustomerRegistration base={base} email={shopper!.email} name={shopper!.name} profile={data.customerProfile} onSaved={profile => { setData(current => current && { ...current, customerProfile: profile, registrationRequired: false }); setName(profile.name); if (pane !== "contact") setPane(acceptsBookings ? "reserve" : canManageBookings ? "mine" : "contact"); }} /> : pageSlug ? (
         c.pages.find(page => page.slug === pageSlug) ? <CustomPage page={c.pages.find(page => page.slug === pageSlug)!} imageBase={`${base}/images`} /> : <p className="alert">{tr("ページがありません。")}</p>
       ) : category && articleKinds(c).includes(category) ? (
         <PublicBlog
@@ -2020,7 +2130,7 @@ export function PublicShop({
       ) : (
         <>
           {pane === "mine" && screen("mine", { news: mineNews(), mypage: <>{mineMember()}{minePanel()}</> }, <>{mineNews()}{mineMember()}{minePanel()}</>)}
-          {pane === "reserve" && (isCustomer ? (() => { const booking = bookingSection(); return screen("reserve", { booking }, booking); })() : loginRequired())}
+          {pane === "reserve" && (acceptsBookings || confirmed) && (isCustomer ? (() => { const booking = bookingSection(); return screen("reserve", { booking }, booking); })() : loginRequired())}
           {pane === "about" && <ShopAbout config={c} imageBase={`${base}/images`} menuImageBase={`${base}/menu-images`} />}
           {pane === "contact" && (() => { const form = contactForm(); return screen("contact", { form }, form); })()}
         </>
@@ -2033,7 +2143,7 @@ export function PublicShop({
 }
 
 /** Dates with their own hours: open on a holiday that falls on a closed weekday, or open late on one date. */
-function SpecialDays({ hours, staff, onChange }: { hours: ShopConfig["hours"]; staff: ShopConfig["staff"]; onChange: (value: NonNullable<ShopConfig["hours"]["specialDays"]>) => void }) {
+function SpecialDays({ hours, staff, timeZone, onChange }: { hours: ShopConfig["hours"]; staff: ShopConfig["staff"]; timeZone: string; onChange: (value: NonNullable<ShopConfig["hours"]["specialDays"]>) => void }) {
   const days = hours.specialDays || [];
   const change = (index: number, value: Partial<(typeof days)[number]>) => onChange(days.map((day, i) => i === index ? { ...day, ...value } : day));
   // Everyone works unless the owner narrows the date down; choosing everyone again goes back to "everyone".
@@ -2057,12 +2167,14 @@ function SpecialDays({ hours, staff, onChange }: { hours: ShopConfig["hours"]; s
         <p className="small muted">{day.staffIds ? day.staffIds.length ? tr("選んだスタッフだけが、ふだんの勤務にかかわらずこの時間で予約を受けます。") : tr("出勤するスタッフを1人以上選んでください。") : tr("全員が出勤します。ふだんの勤務にかかわらず、この時間で予約を受けます。")}</p>
       </fieldset>}
     </div>)}
-    <button type="button" disabled={days.length >= 100} onClick={() => onChange([...days, { date: nextFreeDate(days.map(day => day.date)), start: hours.start, end: hours.end }])}>{tr("特別営業日を追加")}</button>
+    <button type="button" disabled={days.length >= 100} onClick={() => onChange([...days, { date: nextFreeDate(days.map(day => day.date), timeZone), start: hours.start, end: hours.end }])}>{tr("特別営業日を追加")}</button>
   </fieldset>;
 }
-const nextFreeDate = (taken: string[]) => {
+// Count from today in the shop's time zone, not the UTC date.
+const nextFreeDate = (taken: string[], timeZone: string) => {
+  const today = Date.parse(`${dateIn(new Date(), timeZone)}T00:00:00Z`);
   for (let day = 1; ; day++) {
-    const date = new Date(Date.now() + day * 86400000).toISOString().slice(0, 10);
+    const date = new Date(today + day * 86400000).toISOString().slice(0, 10);
     if (!taken.includes(date)) return date;
   }
 };

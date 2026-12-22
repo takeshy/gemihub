@@ -162,8 +162,19 @@ test("judges start without Google, see recorded mail instead of sending it, swit
   // A reset archives the shop, clears recorded mail and trial customers, and keeps AI usage.
   await store.put("judgeUsage", session.user.email, { email: session.user.email, count: 7 });
   const requestId = crypto.randomUUID();
+  const entries = store.entries.bind(store);
+  const cleanup = t.mock.method(store, "entries", async (kind: string, scope?: Shop) => {
+    if (kind === "shopFile") {
+      cleanup.mock.restore();
+      throw new Error("interrupted file cleanup");
+    }
+    return entries(kind, scope);
+  });
+  assert.equal((await call("/api/judge/reset", { requestId }, judge)).status, 500);
+  assert.equal((await call(`/s/${shop.slug}`)).status, 404);
   const reset = await call("/api/judge/reset", { requestId }, judge);
   assert.equal(reset.status, 200);
+  assert.equal((await store.get<{resets: {count: number}}>("judgeUsage", session.user.email))!.resets.count, 1);
   const renewed = cookies(reset)[0];
   assert.equal((await call("/api/workspace", undefined, judge)).status, 401, "the previous session ends");
   const fresh = await (await call("/api/workspace", undefined, renewed)).json() as { shops: Shop[] };
@@ -365,7 +376,7 @@ test("judge owner slots use the shared demo Calendar token and honor rotation, d
   config.hours.closedWeekdays = [];
   // Keep storage in memory while exercising the production missing-credential guard.
   const production = {
-    memory: false, get: store.get.bind(store), list: store.list.bind(store),
+    memory: false, get: store.get.bind(store), list: store.list.bind(store), recordsForShopId: store.recordsForShopId.bind(store),
     records: store.records.bind(store), bookings: store.bookings.bind(store), ownerToken: store.ownerToken.bind(store),
   } as unknown as Store;
   const unavailable = (error: unknown) => (error as { status: number }).status === 503;
@@ -497,7 +508,7 @@ test("administrators connect the demo Google account, see judges and switch the 
   const begin = await call("/admin/google/connect", undefined, admin);
   assert.equal(begin.status, 302);
   const authorize = new URL(begin.headers.get("Location")!);
-  assert.match(authorize.searchParams.get("scope")!, /drive\.file/);
+  assert.doesNotMatch(authorize.searchParams.get("scope")!, /drive\.file/);
   assert.ok(authorize.searchParams.get("scope")!.split(" ").includes(calendarScope));
   assert.doesNotMatch(authorize.searchParams.get("scope")!, /gmail/);
   const state = authorize.searchParams.get("state")!;

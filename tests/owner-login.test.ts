@@ -12,7 +12,7 @@ test("owner sign-in requires Gmail and Calendar consent, binds only the register
   process.env.DEMO_MODE = "true";
   process.env.GOOGLE_CLIENT_ID = "owner-login-test";
   delete process.env.ACCESS_PASSWORD;
-  const scopes = ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file", "https://www.googleapis.com/auth/gmail.send", calendarScope];
+  const scopes = ["openid", "email", "profile", "https://www.googleapis.com/auth/gmail.send", calendarScope];
   let granted = scopes.join(" "), refresh: string | undefined = "owner-refresh-1", email = "owner@example.com";
   const prototype = google.auth.OAuth2.prototype as unknown as Record<"getToken" | "verifyIdToken", (...args: unknown[]) => Promise<unknown>>;
   t.mock.method(prototype, "getToken", async () => ({ tokens: { id_token: "identity", access_token: "access", refresh_token: refresh, scope: granted } }));

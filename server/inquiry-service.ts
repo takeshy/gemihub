@@ -44,7 +44,6 @@ function assertReplyAllowed(store: Store, shop: Shop, q: Inquiry, input: ReturnT
   if (previous !== undefined && previous !== q.reply) fail(409, tr("他の担当者が返信しています。最新の状態を確認してください"));
   const reviewedEmail = "previousEmail" in input ? input.previousEmail : undefined;
   if (reviewedEmail === undefined || reviewedEmail !== q.email) fail(409, tr("返信先が更新されています。最新の状態を確認してください。"));
-  if (!shop.google && !shop.judge && !store.memory) fail(503, tr("店主の Google 再接続が必要です"));
 }
 /**
  * Uploads attachments before the shop lock, so a slow transfer never blocks other shop operations.
@@ -119,7 +118,7 @@ export async function writeInquiry(store: Store, shop: Shop, actor: string, id: 
       q.reply = input.text; q.emailHistory = true; setStatus(q, ("status" in input ? input.status : undefined) || inquiryStatus(q));
       await store.put("inquiry", q.id, q);
     }
-    const entry: InquiryInteraction = { id: requestKey, shopId: shop.id, inquiryId: q.id, kind: email ? "email" : "kind" in input ? input.kind : "note", text: input.text, at: interactionAt, ...(interactionPart === undefined ? {} : { part: interactionPart }), by: actor, ...(attachments.length ? { attachments } : {}), ...(email ? { delivery: shop.judge || (store.memory && !shop.google) ? "simulated" : "queued", to: q.email } : {}) };
+    const entry: InquiryInteraction = { id: requestKey, shopId: shop.id, inquiryId: q.id, kind: email ? "email" : "kind" in input ? input.kind : "note", text: input.text, at: interactionAt, ...(interactionPart === undefined ? {} : { part: interactionPart }), by: actor, ...(attachments.length ? { attachments } : {}), ...(email ? { delivery: shop.judge ? "simulated" : "queued", to: q.email } : {}) };
     await store.put("inquiryInteraction", entry.id, entry);
     if (email) await enqueue({ to: q.email, subject: tr("{0} からの返信", shop.published?.name || shop.draft?.name || ""), body: input.text, inquiryInteractionId: entry.id, inquiryId: q.id, mailKind: "inquiry_reply", ...(attachments.length ? { attachments } : {}) }, digest(`${requestKey}:mail`));
     await store.put("inquiryEntryRequest", requestKey, { shopId: shop.id, inquiryId: q.id, hash, done: true }); return { ok: true };

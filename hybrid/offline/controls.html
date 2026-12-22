@@ -1,0 +1,38 @@
+<template id="status">
+  <div class="saved-status" lang="en"><strong>Viewing saved guide</strong> <span id="as-of"></span><span id="back-status" role="status"></span></div>
+</template>
+<template id="back">
+  <a id="online" href="/?online=1" lang="en">← Back to town guide</a>
+</template>
+<template id="management">
+  <section class="town-save" lang="en" aria-labelledby="saved-town-heading">
+    <div><h3 id="saved-town-heading">Your saved guide</h3><p>The map and shop details are stored on this device.</p></div>
+    <div class="town-save-actions">
+      <button id="update">Check for updates</button>
+      <button id="remove">Remove from device</button>
+      <p id="notice" role="status"></p>
+    </div>
+  </section>
+</template>
+<template id="question">
+  <p lang="en">Explore shops near Nakazakicho Station using the information saved on this device.</p>
+  <div class="assistant-layout"><div id="agent-app" lang="en">
+    <form id="saved-search" class="ns-chat">
+      <div class="ns-msgs"><p class="ns-msg bot">Search saved shops by name or category. For offline questions, prepare Gemini Nano in desktop Chrome before you head out.</p></div>
+      <div class="saved-compose ns-inputbar"><input aria-label="Search saved shops" type="search" name="shop" placeholder="Shop name or category"><button type="submit">Search</button></div>
+    </form>
+    <form id="saved-qa" class="ns-chat" hidden>
+      <div class="ns-msgs"><p class="ns-msg user" hidden></p><output class="ns-msg bot" aria-live="polite">Ask about a saved shop’s opening hours, address or menu.</output></div>
+      <div class="saved-compose ns-inputbar"><input aria-label="Ask the town guide" type="text" id="saved-question" maxlength="500" required placeholder="Ask about a saved shop…"><button type="submit">Send</button></div>
+    </form>
+  </div></div>
+</template>
+<template id="search">
+  <div class="shop-directory-tools" lang="en"><label>Search saved shops<input id="query" type="search" placeholder="Shop name or category"></label><p id="count" role="status"></p></div>
+</template>
+<template id="map">
+  <div class="map-frame"><div id="map" aria-label="Map of Nakazakicho"></div>
+    <div class="caption">© OpenStreetMap contributors · ODbL 1.0 · <a href="/saved/nakazaki/licenses.txt" target="_blank" rel="noopener">Map credits and licenses</a></div>
+  </div>
+  <p id="extent" role="status"></p>
+</template>

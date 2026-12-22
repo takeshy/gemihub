@@ -45,7 +45,7 @@ export const pendingTransferRefund = (booking: Booking) => (booking.transfers ||
 export function transferService(store: Store, gateway: PaymentGateway, payments: ReturnType<typeof paymentService>, onEvent: (transfer: Transfer, booking: Booking, event: TransferEvent) => Promise<void> = async () => {}) {
   const save = (t: Transfer) => store.put("transfer", t.id, t);
   const saveCheckout = (c: Checkout) => store.put("checkout", c.id, c);
-  const forShop = async (shopId: string) => (await store.list<Transfer>("transfer")).filter(t => t.shopId === shopId);
+  const forShop = async (shopId: string) => store.recordsForShopId<Transfer>("transfer", shopId);
   async function notifyEvent(t: Transfer, booking: Booking, event: TransferEvent) {
     if (t.notified?.[event]) return;
     const notified = { ...t.notified, [event]: true };
@@ -269,7 +269,7 @@ export function transferService(store: Store, gateway: PaymentGateway, payments:
         }
       } catch { /* Durable intent is retried next minute, without logging payment/provider data. */ }
     }
-    for (const c of (await store.list<Checkout>("checkout")).filter(c => c.shopId === shopId && c.phase === "confirmed" && pendingTransferRefund(c.booking))) {
+    for (const c of (await store.checkoutsToReconcile(shopId)).filter(c => c.phase === "confirmed" && pendingTransferRefund(c.booking))) {
       try { for (const entry of c.booking.transfers!) if (["retrying", "pending", "awaiting_funds"].includes(entry.refund.status)) await refundSeller(c, entry); }
       catch { /* Retried next minute. */ }
     }

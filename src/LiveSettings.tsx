@@ -23,7 +23,7 @@ export function LiveSettings({ shop, section, reload }: { shop: Workspace; secti
   const [aiNote, setAiNote] = useState("");
   const [proposal, setProposal] = useState<SettingsProposal>();
   const aiRequest = useRef<{ input: string; id: string } | undefined>(undefined);
-  const heading = { basic: tr("お店の基本情報"), menus: tr("メニュー・料金"), staff: tr("スタッフ・勤務"), hours: tr("営業時間・休業日"), rules: tr("予約ルール") }[section];
+  const heading = { basic: tr("お店の基本情報"), menus: tr("メニュー・料金"), staff: tr("スタッフ・勤務"), hours: tr("営業時間・休業日"), rules: tr("予約ルール"), seating: tr("席の設定") }[section];
   const key = `gemihub:live-save:${shop.owner}:${shop.id}:${section}`;
   async function load() {
     const data = await api<{ config: ShopConfig }>(`/api/shops/${shop.id}/live-settings/${section}`);
@@ -57,12 +57,12 @@ export function LiveSettings({ shop, section, reload }: { shop: Workspace; secti
     return () => { cancelled = true; };
   }, [key]);
   return <div className={`panel live-settings live-settings-${section}`}>
-    <div className="section-top"><h2>{heading}</h2><button type="button" aria-expanded={aiOpen} disabled={busy || imageUploading || !!pending || !config || !source} onClick={() => { setAiOpen(!aiOpen); setProposal(undefined); }}>{tr("AIで設定")}</button></div>
+    <div className="section-top"><h2>{heading}</h2>{section !== "seating" && <button type="button" aria-expanded={aiOpen} disabled={busy || imageUploading || !!pending || !config || !source} onClick={() => { setAiOpen(!aiOpen); setProposal(undefined); }}>{tr("AIで設定")}</button>}</div>
     <p>{shop.publication === "provisional" ? tr("仮公開中のお店の設定です。「保存」で仮公開の内容に反映します。") : tr("本番のお店のデータです。「保存」で反映します。")}</p>
     {section === "menus" && <p className="small muted">{config && (config.ownerBooking || !config.staff.length) && !config.staff.find(staff => staff.id === ownerStaffId)?.customAvailability ? tr("店主がすべてのメニューを担当します。新しいメニューは内容を確認してから有効にしてください。") : tr("新しいメニューは無効の状態で追加します。スタッフの対応メニューに追加してから有効にしてください。")}</p>}
     {error && <p className="alert" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
-    {aiOpen && <section className="settings-ai" aria-label={tr("AIで{0}を設定", heading)}>
+    {aiOpen && section !== "seating" && <section className="settings-ai" aria-label={tr("AIで{0}を設定", heading)}>
       <p>{tr("メモや参考URLから設定案を作ります。内容を確認して入力欄に反映し、「保存」を押すまでお店の設定は変わりません。")}</p>
       {section === "rules" && <p className="small">{tr("返金率もここで変更案を作れます。たとえば「12時間前まで80%返金、1時間前まで50%返金」。キャンセル料で依頼することもできます。変更は保存後の新しい予約に適用されます。")}</p>}
       <label>{tr("メモ・参考URL")}<textarea aria-label={tr("メモ・参考URL")} rows={5} maxLength={12000} disabled={busy} value={aiNote} onChange={event => { setAiNote(event.target.value); setProposal(undefined); }} placeholder={tr("お店の紹介や料金表のメモ、参考にしたい公開ページのURLを入力してください。")}/></label>

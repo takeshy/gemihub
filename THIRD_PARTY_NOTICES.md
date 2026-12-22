@@ -72,3 +72,11 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+## agentify-website skill and browser runtime
+
+`vendor/agentify-website/` is an unmodified copy of `skills/agentify-website` from https://github.com/cognizant-ai-labs/agentic-web (commit `63a956c`), licensed under the Apache License 2.0 (`vendor/agentify-website/LICENSE`). Its `runtime/` is a copy of the nsdeploy browser runtime, also Apache 2.0 (`vendor/agentify-website/runtime/LICENSE.txt`). `agentic/site/site.js` and `agentic/site/assistant.css` are adapted from that skill's templates.
+
+## Hybrid town guide
+
+The Hybrid workspace and the Hybrid adaptations in the shared shop server and storefront incorporate code from gemihub-hybrid (`38e02eb`). The [Apache License 2.0](hybrid/LICENSE) is retained with the workspace. Integration changes include shared shop paths, storage selection, local demo settings and configurable Firebase web settings. The offline map includes the [PMTiles license](hybrid/offline/PMTiles-LICENSE.txt).

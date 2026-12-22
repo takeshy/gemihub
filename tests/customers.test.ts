@@ -213,10 +213,11 @@ test("CRM API is scoped to operators and shop; notes persist, reject stale edits
   } finally { release(); await holding; }
   assert.equal((await request(filePath, "staff")).body.data, input.files[0].data);
   assert.equal(note.attachments[0].sha256, createHash("sha256").update(Buffer.from(input.files[0].data, "base64")).digest("hex"));
-  const storedFile = await store.get<Record<string, unknown>>("demoCustomerFile", note.attachments[0].id);
-  await store.put("demoCustomerFile", note.attachments[0].id, { ...storedFile, data: Buffer.alloc(note.attachments[0].size, 0x78).toString("base64") });
+  const objectPath = `shop-files/${shop.id}/${note.attachments[0].id}`;
+  const storedFile = await store.get<Record<string, unknown>>("storefrontFile", objectPath);
+  await store.put("storefrontFile", objectPath, { ...storedFile, data: Buffer.alloc(note.attachments[0].size, 0x78).toString("base64") });
   assert.equal((await request(filePath, "staff")).status, 409, "customer notes also reject same-size content changes");
-  await store.put("demoCustomerFile", note.attachments[0].id, storedFile);
+  await store.put("storefrontFile", objectPath, storedFile);
   assert.equal((await request(`${notePath}/files/missing`)).status, 404);
   assert.equal((await request(`${base}/only%40example.com/notes/${note.id}/files/${note.attachments[0].id}`)).status, 404);
   for (const id of denied) {
@@ -241,7 +242,7 @@ test("CRM API is scoped to operators and shop; notes persist, reject stale edits
   assert.equal(renamedNote.text, editedNote.text);
   assert.deepEqual(renamedNote.attachments[1], { ...image, name: "ショートボブ.png" });
   assert.equal((await request(`${profile}/images`)).body.images[0].name, "ショートボブ.png");
-  assert.equal((await store.get<{name: string}>("demoCustomerFile", image.id))!.name, "ショートボブ.png");
+  assert.equal((await store.records<{ id: string; name: string }>("shopFile", shop)).find(file => file.id === image.id)!.name, "ショートボブ.png");
   assert.equal((await request(`${notePath}/files/${image.id}`)).body.data, input.files[1].data);
   assert.equal((await request(notePath, "owner", { attachmentNames: [{ id: image.id, name: "stale.png" }], previousUpdatedAt: editedNote.updatedAt })).status, 409);
   const range = "?period=custom&since=2026-10-20";

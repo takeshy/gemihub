@@ -43,6 +43,8 @@ try{
     assert.equal(stylesheets.length,1);assert.match(stylesheets[0],new RegExp(`^/s/${shop.slug}/_assets/[a-f0-9]{64}\\.css$`));
     assert.ok(await page.evaluate(()=>[...document.styleSheets].some(sheet=>sheet.href?.includes('/_assets/')&&sheet.cssRules.length>0)),'the release stylesheet is loaded');
     assert.equal(await page.locator('.public-nav').getByRole('link',{name:label('ご予約'),exact:true}).getAttribute('href'),`/s/${shop.slug}?pane=reserve&lang=${language}`);
+    const currentLabel = path.startsWith('/blogs') ? label('ブログ') : path === '/pages/story' ? 'Story' : label('お店のこと');
+    await expect(page.locator('.public-nav [aria-current="page"]')).toHaveText([currentLabel]);
     await expect(page.locator('.public-nav > *')).toHaveText(expectedNavigation);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
     assert.ok(!(await response.text()).includes('PRIVATE_OWNER_INBOX'));

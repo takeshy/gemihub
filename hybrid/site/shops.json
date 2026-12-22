@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "shops": [
+    {
+      "id": "akari",
+      "name": "Robata Akari",
+      "area": "Nakazakicho, Osaka",
+      "cuisine": "Japanese robata",
+      "industry": "restaurant",
+      "description": "Charcoal-grilled fish and vegetables at the counter or in a raised seating area. Tables for two and space for larger groups.",
+      "address": "Nakazakicho, Osaka (fictional restaurant)",
+      "pageUrl": "https://town.example.invalid/s/akari/",
+      "reservationEnabled": true,
+      "reservationUrl": "https://town.example.invalid/s/akari/reserve",
+      "networkUrl": "https://town.example.invalid/s/akari/agent/reservation_concierge",
+      "coordinates": [
+        135.50405,
+        34.70762
+      ]
+    },
+    {
+      "id": "trattoria-sole",
+      "name": "Trattoria Sole",
+      "area": "Nakazakicho, Osaka",
+      "cuisine": "Italian",
+      "industry": "restaurant",
+      "description": "Wood-fired pizza and handmade pasta. Private parties are welcome.",
+      "address": "Nakazakicho, Osaka (fictional restaurant)",
+      "pageUrl": "https://town.example.invalid/s/trattoria-sole/",
+      "reservationEnabled": true,
+      "reservationUrl": "https://town.example.invalid/s/trattoria-sole/reserve",
+      "networkUrl": "https://town.example.invalid/s/trattoria-sole/agent/reservation_concierge",
+      "coordinates": [
+        135.5056,
+        34.7087
+      ]
+    },
+    {
+      "id": "kanton-ryu",
+      "name": "Canton Ryu",
+      "area": "Nakazakicho, Osaka",
+      "cuisine": "Cantonese",
+      "industry": "restaurant",
+      "description": "Cantonese cooking served around round tables. Course reservations start at four guests.",
+      "address": "Nakazakicho, Osaka (fictional restaurant)",
+      "pageUrl": "https://town.example.invalid/s/kanton-ryu/",
+      "reservationEnabled": true,
+      "reservationUrl": "https://town.example.invalid/s/kanton-ryu/reserve",
+      "networkUrl": "https://town.example.invalid/s/kanton-ryu/agent/reservation_concierge",
+      "coordinates": [
+        135.50676,
+        34.70657
+      ]
+    }
+  ]
+}

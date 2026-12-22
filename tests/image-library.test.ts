@@ -136,7 +136,7 @@ test("Image library is owner-only; header/page images are public only when refer
   assert.deepEqual((await api(base)).body, []);
   assert.equal((await api(`${base}/${id}`)).status, 404);
   const receipt = (await store.get<ImageUpload>("menuImageUpload", id))!;
-  assert.ok(await store.get("demoCustomerFile", receipt.fileId), "archiving retains the owner's Drive file");
+  assert.ok(await store.get("storefrontFile", `shop-files/${shop.id}/${receipt.fileId}`), "archiving retains the private Cloud Storage file");
 });
 
 test("AI generation uses separate locks, persists one image per request and lets ordinary shop operations finish while generating", async t => {
