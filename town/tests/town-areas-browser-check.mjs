@@ -39,11 +39,11 @@ try {
     console.error(await operator.locator("#message").textContent());
     throw error;
   });
-  assert.equal(await edit.locator("#town-public-link").getAttribute("href"), origin + "/?town=nakazaki");
+  assert.equal(await edit.locator("#town-public-link").getAttribute("href"), origin + "/?town=okurayama");
   await operator.locator("#town-select").selectOption("");
   await edit.locator("[name=townId]").fill("test-walk");
   await edit.locator("[name=townName]").fill("Test Walk");
-  const mapPath = process.argv[2] || join(root, "offline/nakazaki.pmtiles");
+  const mapPath = process.argv[2] || join(root, "offline/okurayama.pmtiles");
   const header = bytesToHeader(Uint8Array.from((await readFile(mapPath)).subarray(0, 127)).buffer);
   await edit.locator("[name=townMap]").setInputFiles(mapPath);
   await edit.getByLabel("炉端 灯").check();
@@ -76,7 +76,7 @@ try {
   assert.equal(await page.locator("#shop-count").textContent(), "1");
   const facts = await page.evaluate(async () => (await (await import("/town-storage.js")).readSavedTown()).shops);
   assert.deepEqual(facts.map(shop => shop.id), ["akari"]);
-  const original = origin + "/saved/nakazaki/", extra = origin + "/saved/test-walk/";
+  const original = origin + "/saved/okurayama/", extra = origin + "/saved/test-walk/";
   async function checkSaved(url, count) {
     await page.goto(url);
     await page.locator("#as-of").getByText(/Shop information as of/).waitFor();
@@ -117,7 +117,7 @@ try {
   await page.locator("#remove").click();
   await page.getByRole("heading", {name:"No saved guide yet."}).waitFor();
   await checkSaved(original, 3);
-  console.log("Published two independent guides, reopened each offline, updated and removed the second guide, and reopened Nakazakicho.");
+  console.log("Published two independent guides, reopened each offline, updated and removed the second guide, and reopened Okurayama.");
 } finally {
   await browser?.close();
   if (admin) await new Promise(resolve => admin.close(resolve));

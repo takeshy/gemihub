@@ -43,7 +43,7 @@ export function publicTownHomepage(html, area, towns) {
   setText(button, downloadTownLabel(area.name, townDownloadLanguage(attr(languageNode, "lang"))));
   setAttr(id("town-open"), "href", savedPath);
   if (area.shopIds) setAttr(nodes.find(n => n.tagName === "body"), "data-town-shops", JSON.stringify(area.shopIds));
-  if (area.id !== defaultTown.id || area.name !== defaultTown.name) {
+  if (area.shopIds || area.id !== defaultTown.id || area.name !== defaultTown.name) {
     const words = townHeadings(area.name, pageLanguage(nodes));
     if (id("hero-title")) setText(id("hero-title"), words.hero);
     setText(nodes.find(n => n.tagName === "title"), words.title);
@@ -89,7 +89,7 @@ export async function savedHomepage(site, published = site, area = defaultTown) 
   id("shop-list").childNodes = [];
   const design = nodes.find(n => n.tagName === "link" && /^\.\/design-[a-f0-9]{20}\.css$/.test(attr(n, "href")));
   head.childNodes = head.childNodes.filter(n => n.tagName === "title" || n.tagName === "meta" && !attr(n, "http-equiv"));
-  head.childNodes.push(...parseFragment('<link rel="icon" href="data:,"><link rel="stylesheet" href="/saved/nakazaki/viewer.css"><script type="module" src="/saved/nakazaki/viewer.js"></script>').childNodes);
+  head.childNodes.push(...parseFragment(`<link rel="icon" href="data:,"><link rel="stylesheet" href="${savedPath}viewer.css"><script type="module" src="${savedPath}viewer.js"></script>`).childNodes);
   if (design) {
     const css = await readFile(join(published, attr(design, "href")), "utf8");
     const style = parseFragment("<style></style>").childNodes[0];
@@ -118,13 +118,10 @@ export async function savedHomepage(site, published = site, area = defaultTown) 
     setText(nodes.find(n => n.tagName === "title"), words.saved);
   }
   for (const n of descendants(doc)) {
-    if (area.id !== defaultTown.id && n.nodeName === "#text" && n.value.includes("near Nakazakicho Station"))
-      n.value = n.value.replace("near Nakazakicho Station", () => "in " + area.name);
     for (const a of n.attrs || []) {
-      if (["src", "href"].includes(a.name) && a.value.startsWith("/saved/nakazaki/"))
-        a.value = savedPath + a.value.slice("/saved/nakazaki/".length);
+      if (a.name === "href" && a.value === "licenses.txt") a.value = savedPath + "licenses.txt";
       if (a.name === "href" && area.id !== defaultTown.id && ["/", "/?online=1"].includes(a.value)) a.value = home;
-      if (a.name === "aria-label" && a.value === "Map of Nakazakicho") a.value = "Map of " + area.name;
+      if (a.name === "aria-label" && attr(n, "id") === "map") a.value = "Map of " + area.name;
     }
   }
   body.childNodes.unshift(...slot("status"));

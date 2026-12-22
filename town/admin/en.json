@@ -57,7 +57,7 @@
   "選んだ項目を反映": "Apply selected changes",
   "店のID": "Shop ID",
   "英小文字・数字・ハイフン。保存後は変更できません。": "Use lowercase letters, numbers, and hyphens. The ID is fixed after saving.",
-  "例: 東京都新宿区": "e.g. Nakazakicho, Osaka",
+  "例: 東京都新宿区": "e.g. Shinjuku, Tokyo",
   "住所（地図用・任意）": "Map address (optional)",
   "例: 神奈川県横浜市港北区大倉山２丁目１０": "e.g. 2-10 Okurayama, Kohoku, Yokohama",
   "番地まで入れると地図に表示できます。": "Enter a full street address to show the shop on the map.",

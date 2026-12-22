@@ -90,6 +90,10 @@ test("the production guide shares only the operator's published directory, acros
   }
   assert.deepEqual(await store.list("user"), []);
   assert.equal((await get(app, "/town/?town=nakazaki")).location, "https://" + guide + "/?town=nakazaki");
+  assert.equal((await get(guide, "/?town=nakazaki")).location, "/?town=okurayama");
+  assert.equal((await get(guide, "/saved/nakazaki/")).location, "/?town=okurayama");
+  assert.equal((await get(guide, "/town-pack/nakazaki.pmtiles")).status, 404);
+  assert.equal((await get(guide, "/town-pack/nakazaki/manifest.json")).status, 404);
   assert.equal((await get(app, registry)).status, 404);
   assert.equal((await get(app, registry, "owner")).status, 404);
   assert.equal((await get(guide, registry, "admin")).status, 404);
@@ -98,10 +102,22 @@ test("the production guide shares only the operator's published directory, acros
   assert.equal(page.status, 200, page.body.slice(0, 200));
   assert.match(page.body, /id="guide-device"/);
   assert.match(page.body, /id="town-download"/);
+  assert.match(page.body, /大倉山をダウンロード/);
+  assert.doesNotMatch(page.body, /中崎町|nakazaki/i);
   assert.equal((await get(guide, "/runtime/index.js")).status, 200);
   const catalog = JSON.parse((await get(guide, "/shops.json")).body).shops;
   assert.deepEqual(catalog.map((shop: { name: string }) => shop.name),
     ["Num05", "炉端 灯", "トラットリア ソーレ", "広東 龍", "文具と器 こまど"]);
+  const areas = JSON.parse((await get(app, "/admin/town/api/offline-towns", "admin")).body).areas;
+  assert.equal(areas.length, 1);
+  assert.equal(areas[0].id, "okurayama");
+  assert.deepEqual(areas[0].shopIds, catalog.map((shop: { id: string }) => shop.id));
+  const pack = JSON.parse((await get(guide, "/town-pack/manifest.json")).body);
+  assert.equal(pack.areaId, "okurayama");
+  assert.equal(pack.areaName, "大倉山");
+  assert.equal(JSON.parse((await get(guide, "/town-pack/okurayama/manifest.json")).body).version, pack.version);
+  const file = pack.files.find((entry: { name: string }) => entry.name === "shops.json");
+  assert.equal(JSON.parse((await get(guide, "/town-pack/shops.json?v=" + file.sha256)).body).length, 5);
   assert.doesNotMatch((await get(guide, "/shop-registry.js")).body, /127\.0\.0\.1|dev\.gemihub/);
   const sample = "sample.shops.example.org";
   const facts = JSON.parse((await get(guide, "/shop-public-facts.json")).body);

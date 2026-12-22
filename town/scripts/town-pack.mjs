@@ -16,7 +16,7 @@ export function publicSnapshot(shops, area = defaultTown) {
   for (const shop of shops) {
     const point = Array.isArray(shop.coordinates) && shop.coordinates.length === 2 &&
       shop.coordinates.every(Number.isFinite) ? shop.coordinates : null;
-    if (selected ? !selected.has(shop.id) : point ? !inside(point) : !/中崎町|中崎西|nakazaki(?:cho|chō)?\b/iu.test(shop.area || "")) continue;
+    if (selected ? !selected.has(shop.id) : point ? !inside(point) : !/大倉山|[oō]kurayama\b/iu.test(shop.area || "")) continue;
     const { weekly, exceptions } = openingHoursSpecification(shop.hours);
     rows.push({
       id: shop.id, name: shop.name, category: shop.cuisine, coordinates: point && inside(point) ? point : null,

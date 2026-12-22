@@ -31,7 +31,7 @@ const types = {
   ".html": "text/html; charset=utf-8", ".webp": "image/webp", ".pdf": "application/pdf", ".txt": "text/plain",
 };
 const compiled = new Set(generatedFiles.map(path => path.slice("site/".length)));
-const assets = /^(?:[a-z0-9-]+\.(?:css|js)|runtime\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9._-]+\.(?:js|mjs|txt)|media\/[a-z0-9-]+\.webp|saved\/nakazaki\/sw\.js|hybrid-config\.json)$/;
+const assets = /^(?:[a-z0-9-]+\.(?:css|js)|runtime\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9._-]+\.(?:js|mjs|txt)|media\/[a-z0-9-]+\.webp|saved\/okurayama\/sw\.js|hybrid-config\.json)$/;
 async function serveFile(req, res, name, data) {
   const generated = compiled.has(name) && !["_headers", "reservation_finder.hocon"].includes(name);
   const published = generated || mutable.test("site/" + name) || /^design-[a-f0-9]{20}\.css$/.test(name);

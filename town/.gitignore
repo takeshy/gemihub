@@ -38,8 +38,8 @@ google-runtime.json
 client_secret_*.json
 docs/submission/additional_info.md
 /site/town-pack/
-/site/saved/nakazaki/index.html
-/site/saved/nakazaki/sw.js
+/site/saved/*/index.html
+/site/saved/*/sw.js
 /site/town-sw.js
 /admin/offline-towns/
 /firebase.public.json

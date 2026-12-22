@@ -7,7 +7,7 @@ import { generateSavedText } from "../hybrid/saved-text.js";
 
 window.generateSavedText = (prompt, schema, language, signal) => {
   if (!config.firebase?.appId) return localText(prompt, schema, language, signal);
-  const app = initializeApp(config.firebase, "saved-nakazaki");
+  const app = initializeApp(config.firebase, "saved-town");
   const ai = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
   return generateSavedText(ai, config.cloudModel, prompt, schema, language, signal);
 };

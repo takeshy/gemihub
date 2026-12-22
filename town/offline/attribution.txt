@@ -2,5 +2,5 @@ Town basemap © OpenStreetMap contributors
 Map data and attribution: https://www.openstreetmap.org/copyright
 Open Data Commons Open Database License (ODbL) 1.0
 https://opendatacommons.org/licenses/odbl/1-0/
-The bundled Nakazakicho map uses street, building, park, railway and place-name data from the OSM API and Noto Sans CJK JP (SIL Open Font License 1.1).
+The bundled Okurayama map uses street, building, park, railway and place-name data from the OSM API and Noto Sans JP (SIL Open Font License 1.1).
 Shop pins are a separate GemiHub layer.

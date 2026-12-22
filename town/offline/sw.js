@@ -1,6 +1,6 @@
 import { emptyTownPage, pageTown, townPaths, validTownId } from "../site/town-area.js";
 import { activePack } from "../site/town-storage.js";
-import emptyPage from "../site/saved/nakazaki/index.html";
+import emptyPage from "../site/saved/okurayama/index.html";
 
 const htmlResponse = html => new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 

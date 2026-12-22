@@ -10,7 +10,7 @@ import { fileEntry, manifest } from "../scripts/town-pack.mjs";
 const base = process.env.FINDER_URL || "http://localhost:8090";
 assert.ok(["localhost","127.0.0.1"].includes(new URL(base).hostname));
 const home = new URL("/", base).href;
-const saved = new URL("/saved/nakazaki/",base).href;
+const saved = new URL("/saved/okurayama/",base).href;
 const profile = await mkdtemp(join(tmpdir(),"hybrid-town-"));
 const viewport = { width: 412, height: 820 };
 async function launch() {
@@ -23,7 +23,7 @@ let page = context.pages()[0];
 const button = name => page.getByRole("button",{ name,exact:true });
 const dialog = () => page.getByRole("dialog");
 async function install() {
-  await button("中崎町をダウンロード").click();
+  await button("大倉山をダウンロード").click();
   await dialog().getByText(/バイト/).waitFor();
   return dialog().getByRole("button",{ name:"ダウンロードを開始" }).click();
 }
@@ -67,25 +67,25 @@ try {
   const heading = await page.locator("h1").innerText();
   assert.deepEqual(beforeConfirmation, []);
   await page.evaluate(() => Object.defineProperty(navigator,"connection",{ configurable:true,value:{type:"cellular"} }));
-  await button("中崎町をダウンロード").click();
+  await button("大倉山をダウンロード").click();
   await dialog().getByText(/モバイル通信を検出/).waitFor();
   await dialog().getByText(/バイト/).waitFor();
   await closeDialog();
   assert.deepEqual(beforeConfirmation, ["/town-pack/manifest.json"]);
   // Same-length corruption during the first install must never publish the pointer.
-  await page.route("**/town-pack/nakazaki.pmtiles?*",async route => {
+  await page.route("**/town-pack/map.pmtiles?*",async route => {
     const result = await route.fetch();
     const bytes = Buffer.from(await result.body()); bytes[0] ^= 1;
     await route.fulfill({ response:result,body:bytes });
   });
   await install();
   await dialog().getByText(/保存できませんでした/).waitFor();
-  assert.equal(await page.evaluate(() => caches.has("gemihub-nakazaki-state")),false);
+  assert.equal(await page.evaluate(() => caches.has("gemihub:town:okurayama:state")),false);
   await closeDialog();
-  await page.unroute("**/town-pack/nakazaki.pmtiles?*");
+  await page.unroute("**/town-pack/map.pmtiles?*");
   await install();
   await dialog().getByText("すべてのファイルを照合し、保存しました。").waitFor();
-  assert.equal(await dialog().getByRole("link", {name:"保存した街を開く"}).getAttribute("href"), "/saved/nakazaki/");
+  assert.equal(await dialog().getByRole("link", {name:"保存した街を開く"}).getAttribute("href"), "/saved/okurayama/");
   await closeDialog();
   await page.reload();
   await page.locator("#town-open").waitFor();
@@ -207,7 +207,7 @@ try {
   await closeDialog();
 
   // Advertise a new version, then inject a storage failure during staging.
-  const currentVersion = () => page.evaluate(async () => (await (await (await caches.open("gemihub-nakazaki-state")).match("/saved/nakazaki/active")).json()).pack.version);
+  const currentVersion = () => page.evaluate(async () => (await (await (await caches.open("gemihub:town:okurayama:state")).match("/saved/okurayama/active")).json()).pack.version);
   const old = await currentVersion();
   const previous = await (await fetch(new URL("/town-pack/manifest.json",base))).json();
   const previousShops = previous.files.find(f => f.name === "shops.json");
@@ -219,13 +219,13 @@ try {
   const updatedShopUrl = "**/town-pack/shops.json?v=" + changed.sha256;
   await context.route(updatedShopUrl, route => route.fulfill({ contentType:"application/json",body:updateBytes }));
   // A corrupt file in an update must not replace the installed pack, either.
-  await context.route("**/town-pack/nakazaki.pmtiles?*", route => route.fulfill({body:"broken"}));
+  await context.route("**/town-pack/map.pmtiles?*", route => route.fulfill({body:"broken"}));
   await button("Check for updates").click();
   await dialog().getByRole("button",{name:"Start download"}).click();
   await dialog().getByText(/Could not save the guide/).waitFor();
   assert.equal(await currentVersion(),old);
   await closeDialog();
-  await context.unroute("**/town-pack/nakazaki.pmtiles?*");
+  await context.unroute("**/town-pack/map.pmtiles?*");
   await page.evaluate(() => {
     const put = Cache.prototype.put;
     Cache.prototype.put = function(key,response) {
@@ -267,7 +267,7 @@ try {
   await dialog().getByText("すべてのファイルを照合し、保存しました。").waitFor();
   // Model a previously installed viewer whose registration only covers its saved URL.
   await page.evaluate(async () => {
-    const old = await navigator.serviceWorker.register("/saved/nakazaki/sw.js");
+    const old = await navigator.serviceWorker.register("/saved/okurayama/sw.js");
     const worker = old.installing || old.waiting || old.active;
     if (worker.state !== "activated") await new Promise(resolve => {
       worker.addEventListener("statechange", () => { if (worker.state === "activated") resolve(); });
@@ -289,8 +289,8 @@ try {
   await context.setOffline(false);
   // Browser eviction of a required file invalidates the entire saved pack.
   await page.evaluate(async () => {
-    const state = await (await (await caches.open("gemihub-nakazaki-state")).match("/saved/nakazaki/active")).json();
-    await (await caches.open(state.name)).delete("/saved/nakazaki/viewer.css");
+    const state = await (await (await caches.open("gemihub:town:okurayama:state")).match("/saved/okurayama/active")).json();
+    await (await caches.open(state.name)).delete("/saved/okurayama/viewer.css");
   });
   await page.goto(saved);
   await page.getByRole("heading",{name:"No saved guide yet."}).waitFor();
@@ -299,7 +299,7 @@ try {
   await page.getByRole("heading",{name:"No saved guide yet."}).waitFor();
   await context.setOffline(false);
   await page.goto(base);
-  await button("中崎町をダウンロード").waitFor();
+  await button("大倉山をダウンロード").waitFor();
   console.log("Initial corruption, quota failure, interrupted update, activation, deletion, re-save, eviction and explicit online reservation link passed.");
 } finally {
   await context.close();

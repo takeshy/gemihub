@@ -45,11 +45,12 @@ export async function mountOfflineTowns({ api, run }) {
     if (editing?.home) link.href = new URL(editing.home, catalog.publicUrl).href;
     status.textContent = editing?.broken ? tr("この街の記録を読み込めません。地図とお店を選び直して公開すると上書きします。") : "";
   }
-  async function refresh(id = select.value, keep) {
+  async function refresh(id, keep) {
     catalog = await api("/api/offline-towns");
     select.replaceChildren(new Option(tr("新しい街を追加"), ""),
       ...catalog.areas.map(area => new Option(area.broken ? tr("{0}（読み込めません）", area.id) : area.name, area.id)));
-    select.value = catalog.areas.some(area => area.id === id) ? id : "";
+    select.value = id ?? catalog.areas[0]?.id ?? "";
+    if (select.selectedIndex < 0) select.value = "";
     edit(select.value === id ? keep : undefined);
   }
   select.onchange = () => edit();
@@ -77,6 +78,6 @@ export async function mountOfflineTowns({ api, run }) {
       }
     });
   };
-  await refresh("nakazaki");
+  await refresh();
   panel.hidden = false;
 }

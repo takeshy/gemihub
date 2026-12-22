@@ -40,7 +40,7 @@ try {
     await page.locator("#device-prepare").click();
     await page.locator("#device-question").fill("炉端 灯の住所は？ local-only-783");
     await page.locator("#device-form button").click();
-    await expect(page.locator("#device-answer")).toContainText("大阪市北区中崎町");
+    await expect(page.locator("#device-answer")).toContainText("神奈川県横浜市港北区大倉山");
     assert.match(await page.evaluate(() => window.deviceCalls[0]), /local-only-783/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.screenshot({ path: `test-results/town-device-${width}.png` });

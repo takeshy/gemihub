@@ -60,7 +60,7 @@ try {
   await page.locator("#device-form button").click();
   await page.locator("#device-answer").filter({hasText:"炉端 灯"}).waitFor({timeout:65000});
   const onlineResult = await page.locator("#device-answer").innerText();
-  assert.match(onlineResult, /中崎町/);
+  assert.match(onlineResult, /大倉山/);
   await page.close();
   calls.length = 0;
   await context.setOffline(true);

@@ -1,11 +1,11 @@
-export const area = "Nakazakicho, Osaka";
+export const area = "Okurayama, Yokohama";
 export const address = `${area} (fictional restaurant)`;
 
 // Illustrative pins for the fictional seed storefronts, including older town registries.
 const demoPins = new Map([
-  ["akari", [135.50405, 34.70762]],
-  ["trattoria-sole", [135.50560, 34.70870]],
-  ["kanton-ryu", [135.50676, 34.70657]],
+  ["akari", [139.62855, 35.52252]],
+  ["trattoria-sole", [139.63010, 35.52360]],
+  ["kanton-ryu", [139.63126, 35.52147]],
 ]);
 export function demoCoordinates(shop) {
   const url = URL.parse(shop.pageUrl);

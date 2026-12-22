@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { defaultTown, emptyTownPage, townPaths, validTownId } from "../site/town-area.js";
+import { defaultTown, emptyTownPage, retiredTownId, townPaths, validTownId } from "../site/town-area.js";
 import { livePack, packContents, publicSnapshot } from "./town-pack.mjs";
 import { publicTownHomepage, savedHomepage } from "./town-home.mjs";
 
@@ -26,6 +26,13 @@ export function townPublisher({ site, published = site, catalog, publishedShops 
       return true;
     }
     if (!["GET", "HEAD"].includes(req.method)) return send(405, "text/plain");
+    if ((home && url.searchParams.get("town") === retiredTownId) || saved?.[1] === retiredTownId) {
+      const params = new URLSearchParams(url.searchParams);
+      params.set("town", defaultTown.id);
+      res.writeHead(302, { Location: "/?" + params, "Cache-Control": "no-store" });
+      res.end();
+      return true;
+    }
     if (home) {
       const html = await readFile(join(published, "index.html"), "utf8");
       const scoped = url.searchParams.has("town");
@@ -55,7 +62,7 @@ export function townPublisher({ site, published = site, catalog, publishedShops 
     if (saved) {
       const area = await catalog.get(saved[1]);
       if (!area) return send(404, "text/plain", "Town not found");
-      const html = await readFile(join(site, "saved/nakazaki/index.html"), "utf8");
+      const html = await readFile(join(site, "saved", defaultTown.id, "index.html"), "utf8");
       return send(200, "text/html; charset=utf-8", emptyTownPage(html, area.id));
     }
     const match = /^\/town-pack\/(?:(?<id>[a-z0-9-]+)\/)?(?<file>[a-z.]+)$/.exec(url.pathname);

@@ -1,13 +1,13 @@
 # Offline town maps
 
-The initial walking area surrounds Nakazakicho Station, Osaka,
-135.499–135.511° E and 34.703–34.712° N. The three seed restaurants have
+The initial walking area surrounds Okurayama Station, Yokohama,
+139.6205–139.639° E and 35.516–35.529° N. The three local test restaurants have
 illustrative pins and explicitly fictional addresses. Other published shops
 without coordinates can still appear in the local directory by area.
 
 ## Build and verify
 
-From the repository root on Node 24 or later run `npm ci`, `npm run build:all`, then `npm run dev:town`. Open [the town guide](http://localhost:8090/). Choose **中崎町をダウンロード**, review the size, then select **ダウンロードを開始**. When connected, choose **保存した街を開く** to see the saved version. Select **更新を確認** to refresh it. The live homepage also opens the saved guide when the server is unreachable.
+From the repository root on Node 24 or later run `npm ci`, `npm run build:all`, then `npm run dev:town`. Open [the town guide](http://localhost:8090/). Choose **大倉山をダウンロード**, review the size, then select **ダウンロードを開始**. When connected, choose **保存した街を開く** to see the saved version. Select **更新を確認** to refresh it. The live homepage also opens the saved guide when the server is unreachable.
 
 A saved copy contains public shop information and map tiles. It excludes credentials, chat history, customer information and bookings. Reservations require an internet connection. The service worker requires HTTPS or localhost.
 
@@ -28,21 +28,20 @@ From the repository root, `npm run test:areas -w town` exercises publication, in
 
 The checked-in PMTiles contains self-rendered raster tiles (z14–18, 256 px).
 The XML extract used for the initial archive has SHA-256
-`bcfc214db84eaaa823b40e569a8fa5c6237b2214de591b77a7be196888bd743d`.
+`829064c3b5cbaac4fb20636b490be7882a0153cba3f0aa65e65e09e9586625ff`.
 Street geometry, Japanese place-name glyphs and station labels are in the
 tiles. The MapLibre style, controls and shop-pin layer are bundled locally.
 The viewer reads ranges of a complete cached File. It has no hosted tile URL.
 The first build reads only the checked-in archive; it does not call a map API.
 
-To replace the archive, use Python 3, Pillow, pmtiles 3.4.1 and Noto Sans CJK
-JP. Download the bounded OSM XML **data** once, then render it locally:
+To replace the archive, use Python 3, Pillow, pmtiles 3.4.1 and Noto Sans JP. Download the bounded OSM XML **data** once, then render it locally:
 
 ```sh
 curl -fL -A 'Gemihub-Hybrid/offline-town' \
-  'https://api.openstreetmap.org/api/0.6/map?bbox=135.499,34.703,135.511,34.712' \
-  -o /tmp/nakazaki-map.osm
-python3 scripts/render-town-map.py /tmp/nakazaki-map.osm offline/nakazaki.pmtiles \
-  /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+  'https://api.openstreetmap.org/api/0.6/map?bbox=139.6205,35.516,139.639,35.529' \
+  -o /tmp/okurayama-map.osm
+python3 scripts/render-town-map.py /tmp/okurayama-map.osm offline/okurayama.pmtiles \
+  /path/to/NotoSansJP-Regular.ttf
 npm run build:finder
 ```
 

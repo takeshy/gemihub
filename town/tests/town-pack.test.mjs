@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { hoursAt, scheduleText, tokyoDateTime } from "../offline/hours.js";
 import { publicSnapshot, fileEntry, manifest, livePack } from "../scripts/town-pack.mjs";
 
-const shop = { id: "sample", name: "公開店", area: "中崎町", cuisine: "喫茶", coordinates: [135.505,34.707],
+const shop = { id: "sample", name: "公開店", area: "大倉山", cuisine: "喫茶", coordinates: [139.629,35.522],
   privateNote: "PRIVATE", products: ["PRIVATE"], pageUrl: "https://example.org/",
   hours: { regular: "17:00 – 02:00", closedWeekdays: [1], closedDates: ["2026-11-29"],
     specialDays: [{ date: "2026-12-01", start: "10:00", end: "15:00", staff: "PRIVATE" }] } };

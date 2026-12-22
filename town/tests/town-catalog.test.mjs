@@ -11,7 +11,7 @@ test("operator publications survive restart and failed edits leave the last work
   t.after(() => rm(dir, { recursive: true, force: true }));
   const catalog = townCatalog(dir);
   const [original] = await catalog.list();
-  const bytes = await readFile(new URL("../offline/nakazaki.pmtiles", import.meta.url));
+  const bytes = await readFile(new URL("../offline/okurayama.pmtiles", import.meta.url));
   const shops = [{ id: "one", pageUrl: "https://example.com/", coordinates: [130, 32] }];
   const input = { id:"second", name:"Second", revision:null, shopIds:["one"], mapBase64:bytes.toString("base64") };
   const publish = (input, check = async () => {}) => catalog.publish(input, shops, check);
@@ -29,7 +29,7 @@ test("operator publications survive restart and failed edits leave the last work
   assert.deepEqual(await catalog.get("second"), published);
   const edits = await Promise.allSettled([publish(update), publish(update)]);
   assert.equal(edits.filter(result => result.status === "fulfilled").length, 1);
-  assert.deepEqual(await catalog.get("nakazaki"), original);
+  assert.deepEqual(await catalog.get("okurayama"), original);
 });
 
 test("stray catalog files are ignored and replaced maps are pruned", async t => {
@@ -39,8 +39,8 @@ test("stray catalog files are ignored and replaced maps are pruned", async t => 
   await mkdir(join(dir, "admin/offline-towns"), { recursive: true });
   for (const name of ["Tenma.json", "backup.old.json"]) await writeFile(join(dir, "admin/offline-towns", name), "{}");
   const catalog = townCatalog(dir);
-  assert.deepEqual((await catalog.list()).map(area => area.id), ["nakazaki"]);
-  const bytes = await readFile(new URL("../offline/nakazaki.pmtiles", import.meta.url));
+  assert.deepEqual((await catalog.list()).map(area => area.id), ["okurayama"]);
+  const bytes = await readFile(new URL("../offline/okurayama.pmtiles", import.meta.url));
   const shops = [{ id: "one", pageUrl: "https://example.com/" }];
   let area = await catalog.publish({ id:"second", name:"Second", revision:null, shopIds:["one"], mapBase64:bytes.toString("base64") }, shops, async () => {});
   const first = area.map.sha256;
@@ -62,7 +62,7 @@ test("stray catalog files are ignored and replaced maps are pruned", async t => 
 
 test("the public homepage keeps working when an edited layout dropped the download controls", async () => {
   const { publicTownHomepage } = await import("../scripts/town-home.mjs");
-  const towns = [{ id:"nakazaki", name:"Nakazakicho", revision:"initial", shopIds:null }, { id:"second", name:"Second", shopIds:["one"] }];
+  const towns = [{ id:"okurayama", name:"大倉山", revision:"initial", shopIds:null }, { id:"second", name:"Second", shopIds:["one"] }];
   const html = publicTownHomepage('<!doctype html><html lang="ja"><head></head><body><h1>Guide</h1></body></html>', towns[1], towns);
   assert.match(html, /town-links/);
   assert.match(html, /data-town-shops/);
@@ -78,12 +78,12 @@ test("the main guide keeps the full directory and survives a broken town catalog
   const dir = await mkdtemp(join(tmpdir(), "town-publisher-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, "index.html"), '<!doctype html><html lang="en"><head><title>x</title></head><body><div class="town-save"><p>x</p><button id="town-download"></button><a id="town-open"></a></div></body></html>');
-  await writeFile(join(dir, "shops.json"), JSON.stringify({ shops: [{ id:"near", coordinates:[135.505, 34.707] }, { id:"far", area:"Tokyo" }] }));
+  await writeFile(join(dir, "shops.json"), JSON.stringify({ shops: [{ id:"near", coordinates:[139.629, 35.522] }, { id:"far", area:"Tokyo" }] }));
   let broken = false;
-  const towns = [{ id:"nakazaki", name:"Nakazakicho", bounds:[135.499, 34.703, 135.511, 34.712], revision:"initial", shopIds:null }, { id:"second", name:"Second", shopIds:["far"] }];
+  const towns = [{ id:"okurayama", name:"大倉山", bounds:[139.6205, 35.516, 139.639, 35.529], revision:"initial", shopIds:null }, { id:"second", name:"Second", shopIds:["far"] }];
   const catalog = { list: async () => { if (broken) throw SyntaxError("Unexpected end of JSON"); return structuredClone(towns); } };
   // The pack's shop rows (with demo coordinates filled in) decide the scoped list, not the raw shops.json.
-  const packShops = [{ id:"near", coordinates:[135.505, 34.707] }, { id:"demo-pin", coordinates:[135.506, 34.708] }, { id:"far", area:"Tokyo" }];
+  const packShops = [{ id:"near", coordinates:[139.629, 35.522] }, { id:"demo-pin", coordinates:[139.630, 35.523] }, { id:"far", area:"Tokyo" }];
   const serve = townPublisher({ site: dir, catalog, publishedShops: async () => packShops });
   async function get(path) {
     let status, body;
@@ -96,8 +96,8 @@ test("the main guide keeps the full directory and survives a broken town catalog
   assert.doesNotMatch(main.body, /data-town-shops/);
   assert.match(main.body, /town-links/);
   const second = await get("/?town=second");
-  const link = second.body.match(/<a href="([^"]+)">Nakazakicho<\/a>/)[1];
-  assert.equal(link, "/?town=nakazaki");
+  const link = second.body.match(/<a href="([^"]+)">大倉山<\/a>/)[1];
+  assert.equal(link, "/?town=okurayama");
   assert.match((await get(link)).body, /data-town-shops="\[&quot;near&quot;,&quot;demo-pin&quot;\]"/);
   towns.pop();
   assert.match((await get(link)).body, /data-town-shops="\[&quot;near&quot;,&quot;demo-pin&quot;\]"/);
@@ -118,13 +118,13 @@ test("a corrupt town record hides only that town and can be republished over", a
   await mkdir(join(dir, "admin/offline-towns"), { recursive: true });
   await writeFile(join(dir, "admin/offline-towns/tenma.json"), '{"id":"tenma",');
   const catalog = townCatalog(dir);
-  assert.deepEqual((await catalog.list()).map(area => area.id), ["nakazaki"]);
+  assert.deepEqual((await catalog.list()).map(area => area.id), ["okurayama"]);
   const [, broken] = await catalog.list({ includeBroken: true });
   assert.equal(broken.broken, true);
   const shops = [{ id: "one" }];
   const input = { id:"tenma", name:"Tenma", revision:broken.revision, shopIds:["one"] };
   await assert.rejects(catalog.publish(input, shops, async () => {}), /PMTiles 地図/);
-  const bytes = await readFile(new URL("../offline/nakazaki.pmtiles", import.meta.url));
+  const bytes = await readFile(new URL("../offline/okurayama.pmtiles", import.meta.url));
   const record = { id:"tenma", name:"Tenma", revision:"v1", shopIds:["one"], bounds:[135,34,136,35],
     map:{ size:bytes.length, sha256:"a".repeat(64) } };
   for (const invalid of [null, {}, { ...record, id:"other" }, { ...record, bounds:[135,35,136,34] },
@@ -132,9 +132,9 @@ test("a corrupt town record hides only that town and can be republished over", a
     await writeFile(join(dir, "admin/offline-towns/tenma.json"), JSON.stringify(invalid));
     await assert.rejects(catalog.get("tenma"));
   }
-  assert.deepEqual((await catalog.list()).map(area => area.id), ["nakazaki"]);
+  assert.deepEqual((await catalog.list()).map(area => area.id), ["okurayama"]);
   assert.equal((await catalog.list({ includeBroken:true }))[1].revision, broken.revision);
-  const legacy = { ...record, bounds:(await catalog.get("nakazaki")).bounds, shopIds:["Shop_二"], map:null };
+  const legacy = { ...record, bounds:(await catalog.get("okurayama")).bounds, shopIds:["Shop_二"], map:null };
   const path = join(dir, "admin/offline-towns/tenma.json");
   await writeFile(path, JSON.stringify(legacy));
   assert.deepEqual(await catalog.get("tenma"), legacy);
@@ -150,12 +150,12 @@ test("republishing a town with its computed selection keeps it on the area rule"
   const dir = await mkdtemp(join(tmpdir(), "town-catalog-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const catalog = townCatalog(dir);
-  const original = await catalog.get("nakazaki");
-  const renamed = await catalog.publish({ id:"nakazaki", name:"Nakazaki", revision:original.revision, shopIds:null }, [], async () => {});
+  const original = await catalog.get("okurayama");
+  const renamed = await catalog.publish({ id:"okurayama", name:"Okurayama", revision:original.revision, shopIds:null }, [], async () => {});
   assert.equal(renamed.shopIds, null);
-  const later = [{ id:"new-shop", area:"中崎町" }];
+  const later = [{ id:"new-shop", area:"大倉山" }];
   assert.deepEqual(JSON.parse(publicSnapshot(later, renamed)).map(shop => shop.id), ["new-shop"]);
   // A town that already has an explicit list cannot drop back to null.
-  const chosen = await catalog.publish({ id:"nakazaki", name:"Nakazaki", revision:renamed.revision, shopIds:["new-shop"] }, later, async () => {});
-  await assert.rejects(catalog.publish({ id:"nakazaki", name:"Nakazaki", revision:chosen.revision, shopIds:null }, later, async () => {}));
+  const chosen = await catalog.publish({ id:"okurayama", name:"Okurayama", revision:renamed.revision, shopIds:["new-shop"] }, later, async () => {});
+  await assert.rejects(catalog.publish({ id:"okurayama", name:"Okurayama", revision:chosen.revision, shopIds:null }, later, async () => {}));
 });

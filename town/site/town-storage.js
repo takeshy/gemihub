@@ -3,7 +3,7 @@ import { pageTown, townPaths } from "./town-area.js";
 
 const currentTown = () => pageTown(new URL(location.href));
 export const savedPath = townPaths().savedPath;
-const workerPath = "/town-sw.js?entry=6";
+const workerPath = "/town-sw.js?entry=7";
 const types = { html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", json: "application/json", txt: "text/plain; charset=utf-8" };
 
 function validate(pack, id) {

@@ -83,7 +83,7 @@ const about = {
     @container storefront (max-width: 660px) { .menu-and-hours { grid-template-columns: 1fr; } }`,
 };
 
-export const demoAddress = "大阪府大阪市北区中崎町（架空の店舗）";
+export const demoAddress = "神奈川県横浜市港北区大倉山（架空の店舗）";
 
 export async function seedDemoStorefronts(store: Store) {
   const { customerFiles } = shopStorage(store);

@@ -4,8 +4,6 @@ import { defaultTown, downloadTownLabel, pageTown, townDownloadLanguage, townPat
 
 const downloadCopy = {
   ja: {
-    title: "中崎町のダウンロード",
-    area: "中崎町駅周辺 約1.1 km × 1.0 km。徒歩用の地図・地名と、掲載店のピン・紹介・営業時間・店舗ページへのリンクを保存します。",
     wifi: "Wi-Fiでのダウンロードをおすすめします。",
     cellular: "モバイル通信を検出しました。ダウンロードには通信量を使います。",
     progress: "保存の進捗",
@@ -25,11 +23,8 @@ const downloadCopy = {
     updateAvailable: "更新版があります。保存を完了するまで、今の版を使えます。",
     unreachable: "配信情報を取得できません。接続を確認してください。",
     checkUpdate: "更新を確認",
-    download: "中崎町をダウンロード",
   },
   en: {
-    title: "Download Nakazakicho",
-    area: "Save a walking map covering about 1.1 km × 1.0 km around Nakazakicho Station, with place names, shop pins, descriptions, opening hours and links to shop pages.",
     wifi: "We recommend downloading over Wi-Fi.",
     cellular: "Mobile data detected. This download will use your mobile data.",
     progress: "Download progress",
@@ -49,7 +44,6 @@ const downloadCopy = {
     updateAvailable: "An update is available. You can use your saved guide while the update downloads.",
     unreachable: "Could not load download details. Check your connection and try again.",
     checkUpdate: "Check for updates",
-    download: "Download Nakazakicho",
   },
 };
 
@@ -74,9 +68,7 @@ export function bindDownload(button, afterSave, town = defaultTown) {
       <button class="confirm" disabled>${copy.start}</button> <button class="close">${copy.cancel}</button>
       <p class="saved" hidden>${copy.openHint}<br><a href="${savedPath}">${copy.open}</a><br><small></small></p>`;
     const el = selector => dialog.querySelector(selector);
-    const custom = town.id !== defaultTown.id || town.name !== defaultTown.name;
-    el("h2").textContent = custom ? (language === "en" ? "Download " + town.name : town.name + "のダウンロード") : copy.title;
-    el(".area").textContent = custom ? (language === "en" ? "Walking map, shop pins, descriptions and opening hours." : "徒歩用の地図、店舗のピン・紹介・営業時間。") : copy.area;
+    el("h2").textContent = language === "en" ? "Download " + town.name : town.name + "のダウンロード";
     const message = el("[role=status]");
     const progress = el("progress"), confirm = el(".confirm"), close = el(".close");
     const controller = new AbortController();
@@ -121,15 +113,13 @@ export function bindDownload(button, afterSave, town = defaultTown) {
       const previous = await activePack(town.id);
       previousVersion = previous?.pack.version;
       pack = await checkPack(controller.signal, town.id);
-      if (custom || pack.bounds.some((value, i) => value !== defaultTown.bounds[i])) {
-        const [west, south, east, north] = pack.bounds;
-        const km = value => new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(value);
-        const width = km((east - west) * 111.32 * Math.cos((north + south) * Math.PI / 360));
-        const height = km((north - south) * 111.32);
-        el(".area").textContent = language === "en"
-          ? `Save a walking map of ${pack.areaName} (about ${width} × ${height} km), with place names, shop pins, descriptions, opening hours and shop links.`
-          : `${pack.areaName}の徒歩用地図（約${width} × ${height} km）、地名、店舗のピン・紹介・営業時間・リンクを保存します。`;
-      }
+      const [west, south, east, north] = pack.bounds;
+      const km = value => new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(value);
+      const width = km((east - west) * 111.32 * Math.cos((north + south) * Math.PI / 360));
+      const height = km((north - south) * 111.32);
+      el(".area").textContent = language === "en"
+        ? `Save a walking map of ${pack.areaName} (about ${width} × ${height} km), with place names, shop descriptions, opening hours and shop links.`
+        : `${pack.areaName}の徒歩用地図（約${width} × ${height} km）、地名、店舗の紹介・営業時間・リンクを保存します。`;
       const mb = (pack.totalBytes / 1_000_000).toFixed(2);
       const bytes = pack.totalBytes.toLocaleString(language);
       el(".size").textContent = language === "en" ? `${copy.size}: ${mb} MB (${bytes} bytes)` :
@@ -161,7 +151,7 @@ if (townButton) {
     const saved = window.caches && await activePack(town.id).catch(() => null);
     document.getElementById("town-saved-status").hidden = !saved;
     if (openTown) openTown.hidden = !saved;
-    townButton.textContent = saved ? copy.checkUpdate : (townButton.dataset.townName ? downloadTownLabel(town.name, language) : copy.download);
+    townButton.textContent = saved ? copy.checkUpdate : downloadTownLabel(town.name, language);
     // Older installations may have only a directory-scoped saved-page worker.
     if (saved) {
       const reg = await navigator.serviceWorker?.getRegistration("/");

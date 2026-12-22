@@ -104,7 +104,7 @@ async function start() {
   const active = await activePack();
   if (!active) { location.reload(); return; }
   const { savedPath, mapFile } = townPaths(active.pack.areaId);
-  const townName = active.pack.areaName || "Nakazakicho";
+  const townName = active.pack.areaName || active.pack.areaId;
   const fromCache = name => active.cache.match(savedPath + name);
   const shops = await (await fromCache("shops.json")).json();
   const stamp = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", year: "numeric", month: "long",

@@ -100,11 +100,11 @@ if __name__ == "__main__":
     if len(sys.argv) not in (4, 5):
         sys.exit("Usage: render-town-map.py SOURCE.osm OUTPUT.pmtiles FONT [TOWN_NAME]")
     source, target, font_path = sys.argv[1:4]
-    name = sys.argv[4] if len(sys.argv) == 5 else "Nakazakicho"
+    name = sys.argv[4] if len(sys.argv) == 5 else "大倉山"
     xml = ET.parse(source).getroot()
     bbox = xml.find("bounds").attrib
     bounds = [float(bbox[key]) for key in ("minlon", "minlat", "maxlon", "maxlat")]
-    if len(sys.argv) == 4 and bounds != [135.499, 34.703, 135.511, 34.712]:
+    if len(sys.argv) == 4 and bounds != [139.6205, 35.516, 139.639, 35.529]:
         raise ValueError("Pass a town name as the fourth argument for another walking area")
     with write(target) as writer:
         render(writer, bounds, *read_features(xml), font_path, name)
