@@ -31,7 +31,8 @@ export function publicSnapshot(shops, area = defaultTown) {
 }
 
 export function manifest(files, asOf, area = defaultTown) {
-  const fields = { areaId: area.id, areaName: area.name, formatVersion: 1, homePage: true, bounds: area.bounds, timeZone: "Asia/Tokyo", files };
+  const fields = { areaId: area.id, areaName: area.name, formatVersion: 1, homePage: true,
+    defaultAreaId: defaultTown.id, bounds: area.bounds, timeZone: "Asia/Tokyo", files };
   const totalBytes = files.reduce((n, f) => n + f.size, 0);
   if (totalBytes > 10_000_000) throw new Error("Town pack exceeds 10 MB");
   return { ...fields, version: digest(JSON.stringify(fields)), asOf, totalBytes };

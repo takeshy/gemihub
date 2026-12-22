@@ -286,6 +286,17 @@ try {
   await page.goto(saved);
   await page.locator("#count").getByText("3 shops").waitFor();
   assert.equal(page.url(), saved);
+  // Before Okurayama became the default, the saved viewer interpreted "/" as a different town.
+  await page.evaluate(async () => {
+    const cache = await caches.open("gemihub:town:okurayama:state");
+    const key = "/saved/okurayama/active";
+    const state = await (await cache.match(key)).json();
+    delete state.pack.defaultAreaId;
+    await cache.put(key, Response.json(state));
+  });
+  await page.goto(home);
+  await page.locator("#count").getByText("3 shops").waitFor();
+  assert.equal(page.url(), saved);
   await context.setOffline(false);
   // Browser eviction of a required file invalidates the entire saved pack.
   await page.evaluate(async () => {

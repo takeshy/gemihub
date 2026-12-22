@@ -152,10 +152,10 @@ if (townButton) {
     document.getElementById("town-saved-status").hidden = !saved;
     if (openTown) openTown.hidden = !saved;
     townButton.textContent = saved ? copy.checkUpdate : downloadTownLabel(town.name, language);
-    // Older installations may have only a directory-scoped saved-page worker.
-    if (saved) {
-      const reg = await navigator.serviceWorker?.getRegistration("/");
-      if (!reg || (reg.active && new URL(reg.active.scriptURL).pathname === "/town-sw.js"))
+    // Upgrade the previous town's worker even when only the retired guide was installed.
+    if (navigator.serviceWorker) {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      if ((!reg && saved) || (reg?.active && new URL(reg.active.scriptURL).pathname === "/town-sw.js"))
         await workerReady().catch(() => {});
     }
   }

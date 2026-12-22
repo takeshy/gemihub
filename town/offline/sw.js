@@ -23,6 +23,10 @@ async function homepage(request, id) {
   }
   const local = saved && await saved.cache.match(savedPath + "index.html");
   if (!local) return empty(id);
+  // Older viewers infer a different town from "/" and can reload forever.
+  // Give them an explicit town path without changing or replacing the saved files.
+  if (!new URL(request.url).searchParams.has("town") && saved.pack.defaultAreaId !== id)
+    return Response.redirect(new URL(savedPath, request.url), 302);
   if (saved.pack.homePage) return local;
   // The first pack format used document-relative URLs for its local assets.
   return htmlResponse((await local.text()).replace(/<head>/i, '<head><base href="' + savedPath + '">'));
