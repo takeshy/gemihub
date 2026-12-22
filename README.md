@@ -6,7 +6,7 @@
 
 A booking and shop management system for small independent businesses and salons. No technical configuration jargon required—talk through what kind of shop you want, circle an area on the screen with a pen to say "change this part," review the preview, and publish when you're ready.
 
-See the [Agent and Hybrid setup guide (Japanese)](docs/town.md) to run the town finder and offline map with the shared shop server.
+Run `npm run dev:town` for the [town guide (setup in Japanese)](docs/town.md), with online assistance, on-device search and offline maps in one place.
 
 ## Screenshots
 

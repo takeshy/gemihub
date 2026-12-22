@@ -72,8 +72,8 @@ node vendor/agentify-website/scripts/check_partner.mjs http://127.0.0.1:3000/s/a
 [Agent の開発環境](town.md)を起動した状態で、プロバイダー応答を置き換える結合テストを実行できます（実際の LLM 課金なし、予約先はデモサーバー）。店舗側の `tests/llm-relay.test.ts` は通信元・セッション検証、中断、ヘッダー受信後のタイムアウトも確認します。
 
 ```shell
-# モノレポのルートから実行（先に npm run dev:agent で親と店舗を起動）
-npm run test:shop-frame -w agent
+# モノレポのルートから実行（先に npm run dev:town で親と店舗を起動）
+npm run test:shop-frame -w town
 # Chromium の実体を指定する場合は CHROMIUM_PATH=/path/to/chrome を追加
 ```
 

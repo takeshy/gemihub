@@ -79,4 +79,4 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ## Hybrid town guide
 
-The Hybrid workspace and the Hybrid adaptations in the shared shop server and storefront incorporate code from gemihub-hybrid (`38e02eb`). The [Apache License 2.0](hybrid/LICENSE) is retained with the workspace. Integration changes include shared shop paths, storage selection, local demo settings and configurable Firebase web settings. The offline map includes the [PMTiles license](hybrid/offline/PMTiles-LICENSE.txt).
+The shared town workspace and the Hybrid adaptations in the shared shop server and storefront incorporate code from gemihub-hybrid (`38e02eb`). The [Apache License 2.0](town/LICENSE) is retained with the workspace. Integration changes include shared shop paths, storage selection, local demo settings and configurable Firebase web settings. The offline map includes the [PMTiles license](town/offline/PMTiles-LICENSE.txt).

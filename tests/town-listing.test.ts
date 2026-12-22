@@ -15,9 +15,9 @@ import { syncParentListing } from "../server/parent-registry.ts";
 import { Store, type Shop, type User } from "../server/store.ts";
 
 test("public release joins the town, retries a failed listing and removes only its own entry on reset", { timeout: 15000 }, async t => {
-  const { initializeParent } = await import(new URL("../agent/scripts/init-parent.mjs", import.meta.url).href);
-  const { createAdminServer } = await import(new URL("../agent/admin/server.mjs", import.meta.url).href);
-  const { createShopStore } = await import(new URL("../agent/admin/store.mjs", import.meta.url).href);
+  const { initializeParent } = await import(new URL("../town/scripts/init-parent.mjs", import.meta.url).href);
+  const { createAdminServer } = await import(new URL("../town/admin/server.mjs", import.meta.url).href);
+  const { createShopStore } = await import(new URL("../town/admin/store.mjs", import.meta.url).href);
   const root = await mkdtemp(join(tmpdir(), "gemihub-town-listing-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await initializeParent({ root });

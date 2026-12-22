@@ -13,9 +13,9 @@ import { withOrigin } from "../server/auth.ts";
 import { sample, shopSchema } from "../server/domain.ts";
 
 test("the mounted town admin invites owners to the builder host, where they get the shop creation workspace", async t => {
-  const { initializeTown, startTownAdmin, adminPath } = await import(new URL("../hybrid/scripts/hybrid-town-admin.mjs", import.meta.url).href);
-  const { createGoogleAuth } = await import(new URL("../hybrid/admin/google-auth.mjs", import.meta.url).href);
-  const source = fileURLToPath(new URL("../hybrid/", import.meta.url));
+  const { initializeTown, startTownAdmin, adminPath } = await import(new URL("../town/scripts/hybrid-town-admin.mjs", import.meta.url).href);
+  const { createGoogleAuth } = await import(new URL("../town/admin/google-auth.mjs", import.meta.url).href);
+  const source = fileURLToPath(new URL("../town/", import.meta.url));
   const root = await mkdtemp(join(tmpdir(), "hybrid-town-invitation-"));
   const store = new Store(":memory:");
   const previous = Object.fromEntries(

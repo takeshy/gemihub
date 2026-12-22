@@ -3,8 +3,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-COPY agent/package.json ./agent/
-COPY hybrid/package.json ./hybrid/
+COPY town/package.json ./town/
 RUN npm ci --ignore-scripts --workspaces=false
 COPY . .
 RUN npm run build

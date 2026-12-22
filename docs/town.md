@@ -1,38 +1,41 @@
-# Agent と Hybrid の開発
+# 街案内の開発
 
-店舗・予約・管理画面はルートの `server/` と `src/` で共通です。街の案内サイトは npm ワークスペースとして切り替えます。
+Agent と Hybrid は `town/` に統合しました。案内サイトと管理画面は同じ店舗一覧を読み込み、店舗の公開ページ、予約、オーナー管理には gemihub の店舗サーバーを使います。
 
-| 起動コマンド | 開く場所 | 機能 |
-| --- | --- | --- |
-| `npm run dev:agent` | [お店さがし](http://localhost:8090/) | 店舗の比較、店舗ページの埋め込み、空席の確認と予約 |
-| `npm run dev:hybrid` | [街の案内](http://localhost:8088/) | 架空の店舗、街の保存、オフラインの地図と検索、Firebase AI Logic 連携 |
+## 起動
 
-## 初回の準備
-
-Node.js 24 以上を使い、リポジトリのルートで実行します。
+Node.js 24 以上を使い、初回はリポジトリのルートで次を実行します。
 
 ```sh
 npm ci
 npm run build:all
+npm run dev:town
 ```
 
-次に上の表から起動コマンドを選びます。デモ店舗と予約はメモリ上にあり、サーバーの再起動で初期状態に戻ります。ブラウザに保存した街はそのブラウザのストレージに残ります。
+これまでの `npm run dev:agent` と `npm run dev:hybrid` も同じ環境を起動します。いずれか一つを実行してください。
 
-### Agent
+| 画面 | 開発用 URL |
+| --- | --- |
+| 街案内、端末AI、地図のダウンロード | [localhost:8090](http://localhost:8090/) |
+| 街案内の管理画面 | [127.0.0.1:8091](http://127.0.0.1:8091/) |
+| 店主の管理画面 | [127.0.0.1:8092](http://127.0.0.1:8092/) |
+| 店舗ページの例 | [炉端 灯](http://127.0.0.1:8092/s/akari/) |
 
-親サイトは `agent/` です。起動すると[親の管理画面](http://127.0.0.1:8091/)と[店舗デモ](http://127.0.0.1:8092/s/akari/)も開けます。埋め込みの許可と Cookie の分離にホスト名を使うため、表とリンクの `localhost` と `127.0.0.1` を使い分けてください。
+`FINDER_PORT`、`ADMIN_PORT`、`SHOP_PORT` で各ポートを変更できます。埋め込みの許可と Cookie の分離にホスト名を使うため、表の `localhost` と `127.0.0.1` を使い分けてください。以前の 8088 番ポートは使いません。
 
-ポートは `FINDER_PORT`、`ADMIN_PORT`、`SHOP_PORT` で変更できます。デモでは起動時に `agent/tmp/demo-<店舗ポート>/` で店舗一覧と接続先を再構築します。
+## 同じ画面で相談方法を切り替える
 
-サーバー側の AI や管理者の認証を使う場合は、`agent/.env.example` を参考に `agent/.env` を用意します。この起動コマンドではルートの `.env` を自動で読み込みません。公開するエージェント、予約確認、親との通信の詳細は[飲食店の予約エージェント](restaurant-agent.md)を参照してください。
+- **通常のAI** が初期設定です。運営側の Gemini 設定または利用者自身の API キーを使い、地域の資料や店舗を検索できます。空席確認・予約はオンラインで行います。詳しくは[飲食店の予約エージェント](restaurant-agent.md)を参照してください。
+- **端末AI** は対応ブラウザの LanguageModel API を使います。ダウンロードが必要な場合は「端末AIを準備する」を押します。質問を端末内で処理し、掲載店の紹介・住所・営業時間などを回答します。端末で回答できない場合も、質問を自動でクラウドに転送しません。
+- **オフライン地図** では「中崎町をダウンロード」から容量を確認して保存します。通信できないときは同じ URL で保存版が開きます。接続中は「保存した街を開く」から確認できます。保存版に最新の掲載内容を反映するには更新が必要です。地図の作成は[オフライン地図の手順](../town/offline/README.md)を参照してください。
 
-### Hybrid
+標準の端末AIと地図には Firebase の設定は不要です。端末AIは対応する実機とモデルが必要です。保存版で Firebase AI Logic を使う場合は、`town/firebase.public.example.json` を `town/firebase.public.json` にコピーし、Web アプリの公開設定と App Check のサイトキーを記入して再ビルドします。秘密鍵やサーバー用 API キーは含めないでください。
 
-`hybrid/` の起動コマンドはブラウザ用バンドルと街の保存用データを生成し、店舗ページも同じポートで配信します。地図・検索と店舗の閲覧には Firebase の設定は不要です。
+## 店舗一覧と管理画面
 
-クラウド推論を使う場合は利用先の Firebase で AI Logic と App Check を設定し、`hybrid/firebase.public.example.json` を `hybrid/firebase.public.json` にコピーします。Web アプリの公開設定、reCAPTCHA Enterprise のサイトキー、利用するモデルを記入して再起動します。この設定はブラウザに配信されます。サービスアカウントの秘密鍵やサーバー用の API キーを入れないでください。端末内推論の可否はブラウザと端末に依存します。
+運営者の Google ログインやサーバー側の AI を設定する場合は `town/.env.example` を参考に `town/.env` を用意します。ルートの `.env` はこの起動コマンドでは自動で読み込みません。「街案内の管理」から公開する街を作成し、同じ管理画面の登録店を選択します。特定の街の公開 URL は `/?town=<id>`、保存版は `/saved/<id>/` です。
 
-標準のデモでは永続的な街の管理機能は無効です。有効にする場合は `HYBRID_TOWN_ADMIN` と `HYBRID_FIREBASE_PROJECT` に加え、`hybrid/scripts/hybrid-server.mjs` が検証する専用プロジェクトの認証・保存先・メール設定が必要です。
+初回起動時に `town/site/shops.json` からデモ用の一覧を作り、店舗ページと予約先を店舗サーバーのポートに合わせます。管理画面で変更した一覧・公開デザインと地図の設定は `town/tmp/town-<店舗ポート>/` に残ります。デモ店舗と予約はサーバー再起動でリセットされます。
 
 ## 既存の店舗サーバー
 
@@ -52,6 +55,17 @@ npm run check:i18n
 npm run test:all
 ```
 
-`npm run prepare:town` は共通の `vendor/agentify-website/` から各ワークスペースのランタイムを配置します。`npm ci` と上記の一括コマンドでも実行されます。生成先の `site/runtime/` と各ワークスペース内の `vendor/` は Git の管理対象外です。
+`npm run dev:town` を起動した状態で、別のターミナルからブラウザ確認を実行できます。必要に応じて `CHROMIUM_PATH` を指定します。
 
-統合元は gemihub の `5ea1198`、gemihub-agent の `865b8f7`、gemihub-hybrid の `38e02eb` です。店舗側のエージェントは `server/agentic.ts` と `agentic/site/` を共用し、Hybrid 固有の表示と通信を `agentic/hybrid/` で切り替えます。
+```sh
+npm run test:admin -w town
+npm run test:shop-frame -w town
+npm run test:device -w town
+npm run test:saved-device -w town
+npm run test:offline -w town
+npm run test:areas -w town
+```
+
+`test:device` と `test:saved-device` は既定で端末モデルを模擬します。`test:areas` は一時的な管理画面で地図の公開と更新を検証します。`npm ci` は `vendor/agentify-website/` から共通ランタイムを配置します。再配置には `npm run prepare:town` を使います。
+
+統合元は gemihub の `5ea1198`、gemihub-agent の `865b8f7`、gemihub-hybrid の `38e02eb` です。

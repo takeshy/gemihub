@@ -1,4 +1,3 @@
 vendor/** -text
 vendor/agentify-website/runtime/generated/*.bundle.js -diff
-agent/site/** text=auto eol=lf
-hybrid/site/** text=auto eol=lf
+town/site/** text=auto eol=lf

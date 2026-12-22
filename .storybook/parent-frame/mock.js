@@ -92,12 +92,11 @@
     admin: {
       url: "../parent-admin/index.html", handler: admin,
       rewrite: html => html.replace('href="/admin.css"', 'href="../parent-admin/admin.css"').replace('src="/admin.js"', 'src="../parent-admin/admin.js"'),
-      // admin.js imports its helpers from the administration server's root.
-      imports: { "/shop-data.js": absolute("../parent-site/shop-data.js"), "/site-editor.js": absolute("../parent-admin/site-editor.js"), "/chat-documents-ui.js": absolute("../parent-admin/chat-documents-ui.js") },
+      imports: { [absolute("../parent-admin/shop-data.js")]: absolute("../parent-site/shop-data.js") },
     },
     site: {
       url: "../parent-site/index.html", handler: site,
-      rewrite: html => html.replace(/(href|src)="\.\/([\w.-]+\.(?:css|js))"/g, '$1="../parent-site/$2"'),
+      rewrite: html => html.replace('src="./media/', 'src="../parent-site/media/').replace(/(href|src)="\.\/([\w.-]+\.(?:css|js))"/g, '$1="../parent-site/$2"'),
       // The generated registry reflects local shops; stories use their own fixture shops.
       imports: { [absolute("../parent-site/shop-registry.js")]: `data:text/javascript;charset=utf-8,${encodeURIComponent(`export const shops = ${JSON.stringify(config.shops || [])};`)}` },
     },

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ApiProvider, type ApiClient } from "../api";
-import { FinderEditor, PreviewUrl } from "../../agent/admin/editor/FinderEditor";
+import { FinderEditor, PreviewUrl } from "../../town/admin/editor/FinderEditor";
 
 // The AI page editor of the parent finder (admin/editor), with fixture versions and proposals.
 type Item = { id: string; at: string | null; summary: string[]; request?: string; baseRevision?: string; appliedAt?: string; imageIds?: string[] };

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>運営管理 · 案内ページ</title>
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/admin.js"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div><p class="eyebrow">案内ページ / 運営管理</p><h1>つながるお店</h1><p>店のURLから情報を読み込み、紹介するお店に追加します。</p></div>
+      <p id="account" class="account" hidden><a id="finder-link" target="_blank" rel="noopener" hidden>案内ページを開く ↗</a><span id="operator-status"></span><button id="logout" class="link" type="button">サインアウト</button></p>
+    </header>
+    <section id="operator" class="panel" aria-label="運営者ログイン">
+      <p id="login-note">運営者のログインを確認しています…</p>
+      <a id="google-login" href="/auth/google" hidden>Googleでログイン</a>
+    </section>
+    <section id="site-design" class="panel" hidden aria-labelledby="site-design-heading">
+      <div class="section-header"><div><h2 id="site-design-heading">案内ページ</h2><p class="note">街の情報やお店の紹介など、案内ページの見た目や文章をAIに相談して変更できます。</p></div><button id="site-design-toggle" type="button">AIでページを編集</button></div>
+    </section>
+    <section id="offline-towns" class="panel" hidden aria-labelledby="offline-towns-heading">
+      <div class="section-header"><h2 id="offline-towns-heading">街案内の管理</h2><button type="button" class="secondary" id="town-refresh">一覧を読み直す</button></div>
+      <label>編集する街<select id="town-select"></select></label>
+      <form id="town-form">
+        <div class="fields">
+          <label>街の名前<input name="townName" required maxlength="80"></label>
+          <label>街のID<input name="townId" required maxlength="48" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="tenma"><span class="note">公開URLに使う英小文字・数字・ハイフン。公開後は変更できません。</span></label>
+          <label class="wide">徒歩用地図（PMTiles）<input type="file" name="townMap" accept=".pmtiles"><span class="note">地名入りのOpenStreetMap由来のラスター地図を選びます。地図の範囲はファイルから読み込みます。地図と店情報を含めて10 MBまで。編集時は空欄で現在の地図を使います。</span></label>
+          <fieldset class="wide"><legend>この街に掲載するお店</legend><div id="town-shops"></div></fieldset>
+        </div>
+        <div class="save-row"><a id="town-public-link" target="_blank" rel="noopener" hidden>街案内を開く ↗</a><button type="submit">街案内を公開</button></div>
+        <p id="town-result" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+    <section id="invitations" class="panel" hidden>
+      <h2>お店を招待する</h2>
+      <p class="note">運営者のGmailから、店主に管理画面への招待メールを送ります。</p>
+      <form id="invite-form" class="fields">
+        <label>店主のメールアドレス<input name="email" type="email" maxlength="254" required></label>
+        <label>店名<input name="name" maxlength="100" required></label>
+        <label>お店の種類<select name="industry"><option value="other">その他のお店</option><option value="restaurant">飲食店</option><option value="nail">ネイルサロン（Googleログイン）</option><option value="hair">美容室（Googleログイン）</option></select></label>
+        <button type="submit">招待メールを送る</button>
+      </form>
+    </section>
+    <p id="mode" class="note"></p>
+    <div id="message" role="status" aria-live="polite" hidden></div>
+    <section id="chat-documents" class="panel" hidden aria-labelledby="documents-heading">
+      <div class="section-header"><h2 id="documents-heading">チャットの資料</h2><button id="documents-refresh" class="secondary" type="button">一覧を読み直す</button></div>
+      <p>地域のお知らせ、施設の利用案内、イベントなど、お店以外の情報もチャットで回答できます。</p>
+      <p id="document-import-help" class="note">テキスト・Markdown・CSV・JSON（UTF-8）・PDF、1ファイル5MB・本文10万文字まで。PDFは運営のGeminiに送って読み取ります。公開前に内容を確認・修正できます。</p>
+      <form id="document-upload" class="url-row">
+        <label for="document-file">資料ファイル<input id="document-file" type="file" accept=".txt,.md,.markdown,.csv,.json,.pdf" required></label>
+        <button type="submit">本文を読み込む</button>
+      </form>
+      <p id="documents-status" role="status" aria-live="polite"></p>
+      <form id="document-preview" hidden>
+        <label for="document-name">資料名<input id="document-name" maxlength="255" required></label>
+        <label for="document-text">回答に使う本文<textarea id="document-text" rows="12" maxlength="100000" required></textarea></label>
+        <p id="document-pdf-note" class="note" hidden>公開すると元のPDFも公開され、案内AIの回答から開けます。公開前にPDF全体の内容を確認してください。</p>
+        <p class="note">「公開する」を押すと、資料名と本文が誰でも読めるようになり、回答に必要な部分が利用者のAIに送られます。個人情報や非公開の内容が含まれていないか確認してください。PDFの読み取り結果は日付や表の数値も確認してください。</p>
+        <div class="document-actions"><button type="submit" value="publish">公開する</button><button type="submit" value="draft" class="secondary">下書きを保存</button><button id="document-cancel" type="button" class="secondary">閉じる</button></div>
+      </form>
+      <p id="documents-empty" class="note">資料はまだありません。</p>
+      <ul id="documents-list"></ul>
+    </section>
+    <section id="registry" aria-labelledby="registry-heading" class="panel" hidden>
+      <div class="section-header"><h2 id="registry-heading">お店一覧</h2><button id="add-shop" type="button">＋ 店を追加</button></div>
+      <p class="note mobile-note">表は横にスクロールできます。</p>
+      <div class="table-scroll"><table>
+        <thead><tr><th>店名</th><th>エリア</th><th>ジャンル</th><th>オリジン</th><th>電話番号・電話予約</th><th>状態</th><th>操作</th></tr></thead>
+        <tbody id="shops"></tbody>
+      </table></div>
+      <p id="empty" class="note" hidden>登録店はありません。「店を追加」から始めてください。</p>
+    </section>
+    <section id="editor" class="panel editor" aria-labelledby="editor-title" hidden>
+      <div class="section-header"><h2 id="editor-title">店を追加</h2><button id="close-editor" class="secondary" type="button">閉じる</button></div>
+      <form id="resolve-form">
+        <label for="source-url">店のURL</label>
+        <div class="url-row"><input id="source-url" type="url" placeholder="https://お店のドメイン/ または http://127.0.0.1:3000/s/akari" required><button id="resolve" type="submit">読み込む</button></div>
+        <p class="note">トップ・予約ページ・エージェントのURLを使えます。ジャンルはAIが入力します。内容は編集でき、店舗は保存するまで変更しません。</p>
+      </form>
+      <form id="choice-form" hidden>
+        <label for="network-choice">問い合わせ先のエージェントを選択</label><select id="network-choice"></select><button type="submit">選んで読み込む</button>
+      </form>
+      <p id="preview-message" role="status" class="note"></p>
+      <div id="differences" hidden><h3>取り直した情報</h3><p class="note">反映したい項目にチェックを入れてください。選ばない項目は現在の値を使います。</p><div id="diff-fields"></div><button id="apply-differences" type="button" class="secondary">選んだ項目を反映</button></div>
+      <form id="shop-form" hidden>
+        <div class="fields">
+          <label>店のID<input name="id" pattern="[a-z0-9][a-z0-9-]{0,79}" maxlength="80" required><span class="note">英小文字・数字・ハイフン。保存後は変更できません。</span></label>
+          <label>店名<input name="name" required></label>
+          <label>エリア<input name="area" placeholder="例: 東京都新宿区" required></label>
+          <label class="wide">住所（地図用・任意）<input name="address" maxlength="500" placeholder="例: 神奈川県横浜市港北区大倉山２丁目１０"><span class="note">番地まで入れると地図に表示できます。</span></label>
+          <label>緯度（保存地図用・任意）<input name="latitude" type="number" min="-90" max="90" step="any"></label>
+          <label>経度（保存地図用・任意）<input name="longitude" type="number" min="-180" max="180" step="any"></label>
+          <label>ジャンル（編集可）<input name="cuisine" placeholder="例: 雑貨・生活雑貨、和食・炉端焼き" maxlength="80" required></label>
+          <label class="wide">紹介文<textarea name="description" rows="3" maxlength="2000" placeholder="お店の特徴や扱っている商品・サービス"></textarea></label>
+          <label class="wide">店舗ページURL<input name="pageUrl" type="url" required></label>
+          <label>電話番号（任意）<input name="phone" type="tel" maxlength="50" placeholder="例: 03-1234-5678"><span class="note">公開のお店一覧にも表示します。</span></label>
+          <div class="wide"><label class="check-field"><input name="phoneReservationEnabled" type="checkbox">電話で予約できることを案内する</label><p class="note">電話番号の入力が必要です。予約ページの案内とは別に設定できます。</p></div>
+          <label class="wide">MCP接続先URL（任意）<input name="mcpUrl" type="url"></label>
+          <label class="wide">ネットワークURL（任意・AIの問い合わせ先）<input name="networkUrl" type="url"><span class="note">エージェントがある場合だけ入力します。予約対応とは別です。</span></label>
+          <label class="wide check-field"><input name="reservationEnabled" type="checkbox">予約ページも案内する</label>
+          <label class="wide" id="reservation-url-field" hidden>予約ページURL<input name="reservationUrl" type="url"></label>
+        </div>
+        <dl id="metadata"></dl>
+        <div class="save-row"><p class="note">保存すると公開サイトのファイルを作り直します。</p><button type="submit">保存</button></div>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

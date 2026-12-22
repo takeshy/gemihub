@@ -30,7 +30,7 @@ export const shopNetworkName = (config: Pick<ShopConfig, "industry">) => config.
 const hybrid = process.env.GEMIHUB_HYBRID_DEMO === "true";
 const skillDir = resolve("vendor/agentify-website");
 const siteDir = resolve("agentic/site");
-const sharedVoiceDir = resolve(hybrid ? "hybrid/site" : "agent/site");
+const sharedVoiceDir = resolve("town/site");
 const sharedVoiceFiles = hybrid
   ? new Set(["voice-chat.js", "voice-audio.js", "voice-chat.css", "hybrid.bundle.js", "hybrid.css"])
   : new Set(["voice-chat.js", "voice-audio.js", "voice-chat.css"]);

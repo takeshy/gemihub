@@ -22,8 +22,7 @@ storybook-static
 **/admin/auth.json
 **/site/chat-document-files
 **/site/chat-documents.json
-agent/vendor
-hybrid/vendor
+town/vendor
 **/admin/dist
 **/site/town-pack
 **/site/runtime
