@@ -319,7 +319,7 @@ export function useCloudFiles(store: Pick<Store, "memory">, objects?: Storefront
 }
 
 export function createApp(
-  backend: Store | { store: Store; fictionalDemo: boolean } = new Store(),
+  backend: Store | { store: Store; fictionalDemo: boolean; town?: import("./town.ts").Town } = new Store(),
   intelligence: {
     propose: typeof propose;
     proposeArticle: typeof proposeArticle;
@@ -349,6 +349,7 @@ export function createApp(
   englishStorefronts?: ReadonlyMap<string, StorefrontTranslation>,
 ) {
   const fictionalDemo = "fictionalDemo" in backend && backend.fictionalDemo === true;
+  const town = "store" in backend ? backend.town : undefined;
   const store = "store" in backend ? backend.store : backend;
   const translationFor = (shopId: string) => getLocale() === "en" ? englishStorefronts?.get(shopId) : undefined;
   const logs = new ShopLogs(store);
@@ -1408,6 +1409,13 @@ export function createApp(
       const method = req.method || "GET";
       const host = (req.headers.host || "").split(":")[0].toLowerCase();
       const appHost = new URL(origin()).hostname;
+      if (town && host === town.host) {
+        if (await managedAi.handle(req, res, [town.origin])) return;
+        return await town.serve(req, res, url);
+      }
+      if (town && host === appHost && (path === "/town" || path === "/town/") && ["GET", "HEAD"].includes(method)) {
+        return redirect(res, town.origin + "/" + url.search);
+      }
       if (path === "/favicon.ico" && (method === "GET" || method === "HEAD")) {
         res.setHeader("Cache-Control", "no-cache");
         return redirect(res, "/assets/gemihub-mark.png");
@@ -1574,6 +1582,13 @@ export function createApp(
       const s = await session(store, req);
       const user = s?.user && isJudgeEmail(s.user.email) && !judgeActive() ? undefined : s?.user;
       if (!proxyPathAllowed(user, path)) fail(403, tr("店主のみ利用できます"));
+      if (town && !publicHost && (path === "/admin/town" || path.startsWith("/admin/town/"))) {
+        if (!user && method === "GET" && ["/admin/town", "/admin/town/"].includes(path)) return redirect(res, "/admin");
+        if (user?.role !== "owner" || user.proxyShopId || user.accessPending || !isAdmin(user.email))
+          fail(404, tr("見つかりません"));
+        if (path === "/admin/town") return redirect(res, "/admin/town/");
+        return await town.admin(req, res, user.email);
+      }
       const savedJudgeOwner = async () => {
         const id = cookie(req, "gemihub_judge_owner");
         if (!id || !judgeActive()) return;
@@ -2115,6 +2130,7 @@ export function createApp(
           const invite = judgeInvite();
           const inviteUrl = invite ? `${origin()}/judge/${invite}` : "";
           return json(res, {
+            ...(town ? { town: town.origin } : {}),
             demoGoogle: connection ? { email: connection.email, connectedAt: connection.connectedAt, connectedBy: connection.connectedBy, rootFolderId: connection.rootFolderId, healthy } : null,
             judge: { active: judgeActive(), configured: invite.length >= 32, until: judgeUntil()?.toISOString() || null, aiLimit: judgeAiLimit(), inviteUrl, inviteUrlEn: inviteUrl && `${inviteUrl}?lang=en`, inviteUrlJa: inviteUrl && `${inviteUrl}?lang=ja` },
             ai: { provider: setting?.provider || "vertex", changedAt: setting?.changedAt, changedBy: setting?.changedBy, vertex: { ...vertexStatus(), ready: providerReady("vertex") }, openai: { ...openAiStatus(), ready: providerReady("openai") } },
@@ -4864,6 +4880,7 @@ export function createApp(
   const publicLiveUpgrade = createPublicLiveUpgrade({ authorize: managedAi.authorizeLive, allowedOrigins: async req => {
     const host = (req.headers.host || "").split(":")[0].toLowerCase();
     if (host === new URL(origin()).hostname) return [origin(), ...(process.env.AGENT_PARENT_URL ? [new URL(process.env.AGENT_PARENT_URL).origin] : [])];
+    if (town && host === town.host) return [town.origin];
     const shops = await store.list<Shop>("shop");
     const hosted = shops.some(shop => shop.published && !isArchivedShop(shop) && (!shop.judge || judgeActive()) &&
       ((shop.domainVerified && shop.domain === host) || (process.env.SITE_DOMAIN && host === `${shop.slug}.${process.env.SITE_DOMAIN}`)));

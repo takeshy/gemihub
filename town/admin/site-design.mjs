@@ -126,6 +126,13 @@ export function designImageIds(config) {
 }
 export async function previewDesign(config, shops, root = codeRoot, images) {
   const page = await renderDesign(config, root), doc = parse(page.html);
+  // The sandboxed management preview has a different origin and no public media route.
+  const artwork = [];
+  walk(doc, node => { if (attr(node, "src") === "./media/town-guide.webp") artwork.push(node); });
+  if (artwork.length) {
+    const photo = await readFile(join(codeRoot, "site/media/town-guide.webp"), "base64");
+    for (const node of artwork) set(node, "src", "data:image/webp;base64," + photo);
+  }
   if (images) { const nodes = []; walk(doc, node => { if (attr(node, "data-image-id")) nodes.push(node); }); for (const node of nodes) set(node, "src", await images.url(attr(node, "data-image-id"))); }
   const escape = s => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
   const app = byId(doc, "agent-app"); app.childNodes = parseFragment(`<div class="ns-chat"><div class="ns-msgs"><div class="ns-msg bot">${escape(guideGreeting(config.copy.greeting))}</div></div><div class="ns-inputbar"><textarea disabled placeholder="街の情報・イベント・お店について相談…"></textarea><button disabled>送信</button></div></div>`).childNodes;

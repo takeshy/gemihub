@@ -6,6 +6,7 @@ import { useApi } from "./api";
 type Run = (fn: () => Promise<void>) => Promise<void>;
 type ProviderStatus = { model: string; designModel: string; reviewModel: string; liveModel: string; phoneModel: string; imageModel: string; ready: boolean; key?: boolean; apiKey?: boolean; project?: boolean };
 type AdminStatus = {
+  town?: string;
   demoGoogle: { email: string; connectedAt: string; connectedBy: string; rootFolderId?: string; healthy?: boolean } | null;
   judge: { active: boolean; configured: boolean; until: string | null; aiLimit: number; inviteUrl: string; inviteUrlEn: string; inviteUrlJa: string };
   ai: { provider: "vertex" | "openai"; changedAt?: string; changedBy?: string; vertex: ProviderStatus; openai: ProviderStatus };
@@ -36,6 +37,7 @@ export function Admin({ run }: { run: Run }) {
     <section className="panel" aria-labelledby="admin-title">
       <p className="eyebrow">ADMIN</p>
       <h1 id="admin-title">{tr("運営管理")}</h1>
+      {status.town && <p><a href="/admin/town/">{tr("街案内の管理")}</a> · <a href={status.town}>{tr("街案内を開く")}</a></p>}
       <p className="small muted">{tr("審査員アクセスと AI の設定を管理します。この画面は運営者だけが見られます。")}</p>
     </section>
 

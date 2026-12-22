@@ -2337,6 +2337,8 @@
   "期限切れ": "Expired",
   "デモ用 Google が未接続": "Demo Google not connected",
   "運営管理": "Admin",
+  "街案内の管理": "Manage town guide",
+  "街案内を開く": "Open town guide",
   "審査員アクセスと AI の設定を管理します。この画面は運営者だけが見られます。": "Manage judge access and AI settings. Only operators can see this page.",
   "デモ用 Google": "Demo Google",
   "審査員のお店はこの Google アカウントの Drive に、審査員ごとのフォルダで保存されます。店主の予約枠には、このアカウントのカレンダーの空き状況を使います。メールは送信しないため Gmail の権限は求めません。": "Judge shops are stored in this Google account's Drive, in a folder per judge. Owner booking slots use this account's Calendar availability. Mail is never sent, so Gmail permission is not requested.",

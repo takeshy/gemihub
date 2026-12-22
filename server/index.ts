@@ -23,7 +23,11 @@ if (process.env.SEED === "restaurant-demo" || process.env.SEED === "town-demo") 
   if (town) await town.seedDemoStorefronts(store);
   console.log(`Demo restaurants: ${seeded.shops.join(", ")} (tonight ${seeded.today}, banquet day ${seeded.banquetDate})`);
 }
-const server = createApp(store);
+const town = process.env.TOWN_ENABLED === "true" && process.env.SITE_DOMAIN
+  ? (await import("./town.ts")).createTown(store, origin(), process.env.SITE_DOMAIN)
+  : undefined;
+if (town) process.env.AGENT_PARENT_URL = town.origin;
+const server = createApp(town ? { store, fictionalDemo: false, town } : store);
 server.listen(port, "0.0.0.0", () =>
   console.log(`${serviceName}: ${origin()} (port ${port})`),
 );
@@ -33,7 +37,7 @@ for (const signal of ["SIGINT", "SIGTERM"])
     if (stopping) return;
     stopping = true;
     server.close(() => {
-      void store.close().then(() => process.exit(0), error => {
+      void Promise.all([town?.close(), store.close()]).then(() => process.exit(0), error => {
         console.error(error);
         process.exit(1);
       });

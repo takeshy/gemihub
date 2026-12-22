@@ -170,12 +170,22 @@ export function createAdminServer({ root = process.env.PARENT_ROOT || fileURLToP
     await store.save([...current.shops, entry], { [id]: { publishedShopId: input.shopId, publishedIndustry: input.industry, status: "connected" } }, current.revision);
     return { ok: true, added: true };
   }
-  const server = createServer(async (req, res) => {
+  // The integrated server supplies the authenticated operator and commits a
+  // staged directory before the administrator receives a successful response.
+  const handleRequest = async (req, res, commit) => {
     const pathname = req.url.split("?", 1)[0].slice(basePath.length);
     const proxyLogin = pathname.match(/^\/api\/shops\/([^/]+)\/proxy-login$/);
     const loginForm = proxyLogin && req.method === "POST" && req.headers["content-type"]?.split(";")[0] === "application/x-www-form-urlencoded";
-    const send = (status, data) => {
+    const send = async (status, data) => {
       req.resume();
+      if (commit && status === 200) {
+        try { await commit(); }
+        catch (error) {
+          console.error("Town publication failed", error.message);
+          status = 503;
+          data = { error: "街案内を保存できませんでした。再読み込みしてください。" };
+        }
+      }
       if (loginForm && data.error) {
         res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" });
         return res.end(`Num05の代理ログイン\n\n${data.error}\n\n運営管理のタブに戻ってください。`);
@@ -225,8 +235,8 @@ export function createAdminServer({ root = process.env.PARENT_ROOT || fileURLToP
       const oauthReturn = req.method === "GET" && ["/auth/google/callback", "/auth/demo"].includes(url.pathname);
       const pageNavigation = req.method === "GET" && url.pathname === "/" && req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document";
       if (req.headers["sec-fetch-site"] === "cross-site" && !oauthReturn && !pageNavigation) return send(403, { error: "別サイトからはアクセスできません" });
-      if (auth && req.method === "GET" && url.pathname === "/auth/google") return await auth.begin(res, origin);
-      if (auth && req.method === "GET" && url.pathname === "/auth/google/callback") return await auth.callback(req, res, url, origin);
+      if (auth?.begin && req.method === "GET" && url.pathname === "/auth/google") return await auth.begin(res, origin);
+      if (auth?.callback && req.method === "GET" && url.pathname === "/auth/google/callback") return await auth.callback(req, res, url, origin);
       if (auth?.demo && req.method === "GET" && url.pathname === "/auth/demo") return await auth.demo(res, url, origin);
       if (auth?.demo && basePath && req.method === "POST" && url.pathname === "/auth/demo") {
         const input = await body(req, 1024);
@@ -344,7 +354,9 @@ export function createAdminServer({ root = process.env.PARENT_ROOT || fileURLToP
       }
       return send(404, { error: "見つかりません" });
     } catch (error) { if (!res.headersSent && !res.destroyed) send(error.status || 400, { error: error.message }); }
-  });
+  };
+  const server = createServer(handleRequest);
+  server.handleRequest = handleRequest;
   server.backfillIndustries = backfillIndustries;
   return server;
 }

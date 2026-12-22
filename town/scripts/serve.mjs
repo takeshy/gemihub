@@ -3,9 +3,7 @@ import { spawn } from "node:child_process";
 import { createServer, request } from "node:http";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { townCatalog } from "./town-catalog.mjs";
-import { townPublisher } from "./town-publisher.mjs";
-import { createTownMcpHandler } from "./town-mcp.mjs";
+import { createGuide } from "./public-guide.mjs";
 import { publicAi, memoryAiState } from "../../server/public-ai.ts";
 import { createPublicLiveUpgrade } from "../../server/public-live.ts";
 
@@ -19,19 +17,8 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invali
 const root = fileURLToPath(new URL("../", import.meta.url));
 const data = process.env.PARENT_ROOT || root;
 const site = join(data, "site");
-// Only read public facts for local storefronts on the configured shop server.
-// Never follow registry links or redirects to a different origin.
 const shopOrigin = new URL(process.env.SHOP_ADMIN_ORIGIN || "http://127.0.0.1:3000").origin;
-const mcp = createTownMcpHandler({
-  siteDir: site, publicOrigin: shopOrigin,
-  async storefrontFacts(slug) {
-    const response = await fetch(new URL(`/s/${slug}/agent/facts.json`, shopOrigin), {
-      redirect: "error", signal: AbortSignal.timeout(5000),
-    });
-    return response.ok ? response.json() : null;
-  },
-});
-const serveTown = townPublisher({ site, catalog: townCatalog(data), publishedShops: mcp.publishedShops });
+const guide = createGuide(data, shopOrigin);
 const vendor = spawn(process.execPath, ["vendor/agentify-website/scripts/serve_site.mjs", site, "--port", "0"], { cwd: root, stdio: ["ignore", "pipe", "inherit"] });
 let server, stopping = false;
 function stop(code) { if (stopping) return; stopping = true; process.exitCode = code; server?.closeAllConnections(); server?.close(); vendor.kill("SIGTERM"); }
@@ -53,13 +40,7 @@ try {
     const incoming = new URL(req.url, "http://local.invalid");
     if (incoming.origin !== "http://local.invalid") { res.writeHead(400); res.end(); return; }
     try {
-      if (incoming.pathname === "/api/mcp") return await mcp(req, res);
-      if (incoming.pathname === "/shop-public-facts.json" && ["GET", "HEAD"].includes(req.method)) {
-        const facts = await mcp.publishedFacts();
-        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-cache" });
-        return res.end(req.method === "HEAD" ? undefined : JSON.stringify(facts));
-      }
-      if (await serveTown(req, res, incoming)) return;
+      if (await guide.handle(req, res, incoming)) return;
     } catch (error) {
       console.error("Town data unavailable", error.message);
       if (res.headersSent) return res.destroy();

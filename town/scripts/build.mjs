@@ -32,7 +32,8 @@ export async function buildSite({ root = new URL("../", import.meta.url), check 
   manifest.allowed_peers = [...new Set(partners.map(shop => new URL(shop.networkUrl).origin))];
   const serialize = value => JSON.stringify(value, null, 2) + "\n";
   const pageOrigins = [...new Set(shops.map(shop => new URL(shop.pageUrl).origin))];
-  const csp = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http://localhost:* http://127.0.0.1:* http://[::1]:*; frame-src 'self' https://maps.google.com https://www.google.com ${pageOrigins.join(" ")}; worker-src 'self' blob:; img-src 'self' data: https:; object-src 'none'; base-uri 'none'; form-action 'self'`;
+  const localConnections = production ? "" : " http://localhost:* http://127.0.0.1:* http://[::1]:*";
+  const csp = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https:${localConnections}; frame-src 'self' https://maps.google.com https://www.google.com ${pageOrigins.join(" ")}; worker-src 'self' blob:; img-src 'self' data: https:; object-src 'none'; base-uri 'none'; form-action 'self'`;
   const publicPaths = ["agent-manifest.json", "reservation_finder.network.json", "links.json", "agent-mcp.json", ".well-known/nsdeploy.json", ".well-known/nsdeploy-agent.json"];
   const headers = publicPaths.map(path => `/${path}\n  Access-Control-Allow-Origin: *\n`).join("\n") + `\n/chat-documents.json\n  Cache-Control: no-store\n\n/*\n  Referrer-Policy: no-referrer\n  X-Content-Type-Options: nosniff\n\n/\n  Content-Security-Policy: ${csp}\n\n/index.html\n  Content-Security-Policy: ${csp}\n\n/runtime/sandbox-worker.js\n  Content-Security-Policy: default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'\n`;
   const outputs = {

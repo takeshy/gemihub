@@ -2,6 +2,14 @@
 
 Agent と Hybrid は `town/` に統合しました。案内サイトと管理画面は同じ店舗一覧を読み込み、店舗の公開ページ、予約、オーナー管理には gemihub の店舗サーバーを使います。
 
+## 本番
+
+- [街案内](https://gemihub.net/town/) は [town.shops.gemihub.net](https://town.shops.gemihub.net/) に転送します。案内サイトの Service Worker はこのホスト内だけで動きます。
+- [運営管理](https://gemihub.net/admin) から [街案内の管理](https://gemihub.net/admin/town/) を開けます。gemihub の `ADMIN_EMAILS` に登録した運営者アカウントでログインしてください。店主の管理画面は引き続き [gemihub.net](https://gemihub.net/) です。
+- 初回の店舗一覧は空です。管理画面で「＋ 店を追加」から公開店舗の URL を読み込み、掲載情報を確認して保存します。「街案内の管理」で地図ごとの掲載対象も選べます。
+
+Docker イメージは `TOWN_ENABLED=true` で起動します。`SITE_DOMAIN` のワイルドカード内で `town` を案内サイト用に使います。店舗一覧・資料・地図・デザインは既存の非公開バケット `STOREFRONT_BUCKET` の `town/objects/` に保存し、Firestore の `setting/townRelease` で公開する版を指定します。アプリの再起動時に公開中の版を復元します。街案内だけを無効にする場合は環境変数 `TOWN_ENABLED=false` を指定します。
+
 ## 起動
 
 Node.js 24 以上を使い、初回はリポジトリのルートで次を実行します。

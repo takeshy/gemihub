@@ -10,15 +10,19 @@ import { buildSite } from "./build.mjs";
 export const adminPath = "/judge/admin";
 export const hybridProject = process.env.HYBRID_FIREBASE_PROJECT;
 
-export async function initializeTown({ root, data, origin }) {
-  const site = resolve(data, "site");
-  await mkdir(site, { recursive: true });
-  await mkdir(resolve(data, "admin"), { recursive: true });
+export async function linkTownInputs(root, data) {
   const linkType = process.platform === "win32" ? "junction" : "dir";
   for (const name of ["src", "vendor", "site/runtime"]) {
     try { await symlink(resolve(root, name), resolve(data, name), linkType); }
     catch (error) { if (error.code !== "EEXIST") throw error; }
   }
+}
+
+export async function initializeTown({ root, data, origin }) {
+  const site = resolve(data, "site");
+  await mkdir(site, { recursive: true });
+  await mkdir(resolve(data, "admin"), { recursive: true });
+  await linkTownInputs(root, data);
   await copyFile(resolve(root, "site/index.html"), resolve(site, "index.html"));
   const registry = resolve(site, "shops.json");
   try { await access(registry); }

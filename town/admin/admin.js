@@ -231,7 +231,13 @@ $("#shop-form").addEventListener("submit", event => {
   });
 });
 try { sessionStorage.removeItem("gemihub-admin-ai-v1"); } catch { /* Remove obsolete admin-only credentials. */ }
-$("#logout").addEventListener("click", () => run(async () => { await api("/api/logout", "POST", {}); location.reload(); }));
+$("#logout").addEventListener("click", () => run(async () => {
+  if (basePath === "/admin/town") {
+    const response = await fetch("/api/logout", { method: "POST" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    location.assign("/");
+  } else { await api("/api/logout", "POST", {}); location.reload(); }
+}));
 $("#invite-form").addEventListener("submit", event => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -249,6 +255,7 @@ run(async () => {
   $("#google-login").hidden = !session.configured;
   $("#operator").hidden = !!session.user;
   $("#account").hidden = $("#registry").hidden = $("#invitations").hidden = !session.user;
+  if (session.invitations === false) $("#invitations").hidden = true;
   if (session.user) {
     state = await api("/api/shops"); render();
     const { publicUrl, editorAvailable } = await api("/api/site");
